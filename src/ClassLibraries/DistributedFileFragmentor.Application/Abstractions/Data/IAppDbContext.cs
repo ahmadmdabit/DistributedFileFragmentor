@@ -1,7 +1,6 @@
 using DistributedFileFragmentor.Domain.Entities;
 
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 
 namespace DistributedFileFragmentor.Application.Abstractions.Data;
 
@@ -27,6 +26,9 @@ public interface IAppDbContext
     /// </summary>
     DbSet<UploadSession> UploadSessions { get; }
 
+    /// <summary>
+    /// Gets the database operations interface for executing raw SQL commands and queries.
+    /// </summary>
     IDatabaseOperations DatabaseOperations { get; }
 
     /// <summary>

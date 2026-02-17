@@ -19,7 +19,7 @@ public interface IStorageProvider : IStorageStateProvider
     /// The value task result contains an opaque storage reference (e.g., file path, database ID)
     /// that can be used to retrieve the chunk later.
     /// </returns>
-    ValueTask<StorageReference> UploadAsync(Guid chunkId, Stream data, CancellationToken cancellationToken = default);
+    ValueTask<StorageReference> UploadChunkAsync(Guid chunkId, Stream data, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Asynchronously downloads a chunk's data from the storage medium.
@@ -31,7 +31,7 @@ public interface IStorageProvider : IStorageStateProvider
     /// The value task result contains a readable stream of the chunk's binary data.
     /// The caller is responsible for disposing the stream.
     /// </returns>
-    ValueTask<Stream> DownloadAsync(StorageReference storageReference, CancellationToken cancellationToken = default);
+    ValueTask<Stream> DownloadChunkAsync(StorageReference storageReference, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Deletes a chunk from storage.
