@@ -17,4 +17,10 @@ public static class ConcurrencyConfiguration
         Environment.ProcessorCount,
         8
     );
+
+    // For batch operations that invoke handlers with nested parallelism
+    // Adaptive: Use 25% of IOBoundConcurrency to prevent resource contention
+    // Rationale: FragmentFileHandler/ReassembleHandler already saturate I/O bandwidth
+    // Min of 2 ensures some parallelism even on low-core systems
+    public static readonly int BatchConcurrency = Math.Max(2, IOBoundConcurrency / 4);
 }
