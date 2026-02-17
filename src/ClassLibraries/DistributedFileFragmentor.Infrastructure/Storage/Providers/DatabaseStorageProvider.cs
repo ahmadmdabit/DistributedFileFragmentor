@@ -1,11 +1,13 @@
+using System.Data;
 using System.Runtime.CompilerServices;
 
 using DistributedFileFragmentor.Application.Abstractions.Storage;
 using DistributedFileFragmentor.Domain.Enums;
 using DistributedFileFragmentor.Domain.ValueObjects;
 using DistributedFileFragmentor.Infrastructure.Data;
-using DistributedFileFragmentor.Shared.Common;
+using DistributedFileFragmentor.Shared.Common.IO;
 
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -57,25 +59,101 @@ public class DatabaseStorageProvider : IStorageProvider
             throw new ArgumentException("Invalid storage reference for Database provider.", nameof(storageReference));
         }
 
-        await using var dbContext = await _dbContextFactory
-            .CreateDbContextAsync(cancellationToken)
-            .ConfigureAwait(false);
-
-        // Projection: EF never creates ChunkBlob entity or change tracker entry
-        // Only the byte[] is materialized — no snapshot, no identity map
-        var content = await dbContext.ChunkBlobs
-            .Where(c => c.Id == chunkId)
-            .Select(c => c.Content)       // ← Project to byte[] only
-            .AsNoTracking()                // ← Explicit: no change tracking
-            .FirstOrDefaultAsync(cancellationToken)
-            .ConfigureAwait(false);
-
-        if (content is null)
+        // Get connection string without keeping a DbContext alive
+        string? connectionString;
+        await using (var dbContext = await _dbContextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false))
         {
-            throw new FileNotFoundException($"Chunk with ID '{storageReference}' not found in the database.");
+            connectionString = dbContext.Database.GetConnectionString();
         }
 
-        return new MemoryStream(content, writable: false);
+        if (string.IsNullOrEmpty(connectionString))
+            throw new InvalidOperationException("Database connection string is null.");
+
+        var connection = new SqlConnection(connectionString);
+        try
+        {
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+            var command = new SqlCommand("SELECT Content FROM ChunkBlobs WHERE Id = @Id", connection);
+            command.Parameters.AddWithValue("@Id", chunkId);
+
+            // CommandBehavior.SequentialAccess is CRITICAL for streaming large BLOBs
+            // CommandBehavior.CloseConnection ensures connection is closed when reader is closed
+            var reader = await command.ExecuteReaderAsync(CommandBehavior.SequentialAccess | CommandBehavior.CloseConnection, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                // Get the stream from the reader. 
+                // We wrap it to ensure the reader (and thus connection) is disposed when the stream is disposed.
+                var sqlStream = reader.GetStream(0);
+                return new SqlChunkStream(sqlStream, reader, connection);
+            }
+            else
+            {
+                await reader.DisposeAsync().ConfigureAwait(false);
+                await connection.DisposeAsync().ConfigureAwait(false);
+                throw new FileNotFoundException($"Chunk with ID '{storageReference}' not found in the database.");
+            }
+        }
+        catch
+        {
+            // Ensure cleanup on failure
+            await connection.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Wrapper to ensure SqlDataReader and SqlConnection are disposed when the stream is closed.
+    /// </summary>
+    private sealed class SqlChunkStream : Stream
+    {
+        private readonly Stream _innerStream;
+        private readonly SqlDataReader _reader;
+        private readonly SqlConnection _connection;
+
+        public SqlChunkStream(Stream innerStream, SqlDataReader reader, SqlConnection connection)
+        {
+            _innerStream = innerStream;
+            _reader = reader;
+            _connection = connection;
+        }
+
+        public override bool CanRead => _innerStream.CanRead;
+        public override bool CanSeek => _innerStream.CanSeek;
+        public override bool CanWrite => _innerStream.CanWrite;
+        public override long Length => _innerStream.Length;
+        public override long Position { get => _innerStream.Position; set => _innerStream.Position = value; }
+
+        public override void Flush() => _innerStream.Flush();
+        public override int Read(byte[] buffer, int offset, int count) => _innerStream.Read(buffer, offset, count);
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => _innerStream.ReadAsync(buffer, offset, count, cancellationToken);
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => _innerStream.ReadAsync(buffer, cancellationToken);
+        public override long Seek(long offset, SeekOrigin origin) => _innerStream.Seek(offset, origin);
+        public override void SetLength(long value) => _innerStream.SetLength(value);
+        public override void Write(byte[] buffer, int offset, int count) => _innerStream.Write(buffer, offset, count);
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                try { _innerStream.Dispose(); } catch { }
+                try { _reader.Dispose(); } catch { }
+                try { _connection.Dispose(); } catch { }
+            }
+            base.Dispose(disposing);
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            try { await _innerStream.DisposeAsync().ConfigureAwait(false); } catch { }
+            try { await _reader.DisposeAsync().ConfigureAwait(false); } catch { }
+            try { await _connection.DisposeAsync().ConfigureAwait(false); } catch { }
+            await base.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     /// <summary>

@@ -1,7 +1,7 @@
 ﻿using System.Buffers;
 using System.Runtime.CompilerServices;
 
-namespace DistributedFileFragmentor.Shared.Common;
+namespace DistributedFileFragmentor.Shared.Common.IO;
 
 public static class StreamExtensions
 {

@@ -5,12 +5,14 @@ using DistributedFileFragmentor.Infrastructure.Configuration;
 using DistributedFileFragmentor.Infrastructure.Data;
 using DistributedFileFragmentor.Infrastructure.Hashing;
 using DistributedFileFragmentor.Infrastructure.Services;
+using DistributedFileFragmentor.Infrastructure.Storage.Decorators;
 using DistributedFileFragmentor.Infrastructure.Storage.Providers;
 using DistributedFileFragmentor.Infrastructure.Storage.Strategies;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace DistributedFileFragmentor.Infrastructure;
 
@@ -51,12 +53,20 @@ public static class DependencyInjection
         services.AddSingleton<FileSystemStorageProvider>();
         services.AddSingleton<DatabaseStorageProvider>();
 
-        // Register as IStorageStateProvider - Refer to `IDistributionStrategy` it accepts `IReadOnlyList<IStorageProvider> providers` 
-        services.AddSingleton<IStorageStateProvider>(provider => provider.GetRequiredService<FileSystemStorageProvider>());
-        services.AddSingleton<IStorageStateProvider>(provider => provider.GetRequiredService<DatabaseStorageProvider>());
+        // Register ResilientStorageProvider as a Singleton to share Circuit Breaker state
+        services.AddSingleton<ResilientStorageProvider>(provider =>
+        {
+            var fileSystemProvider = provider.GetRequiredService<FileSystemStorageProvider>();
+            var logger = provider.GetRequiredService<ILogger<ResilientStorageProvider>>();
+            return new ResilientStorageProvider(fileSystemProvider, logger);
+        });
 
-        // Register as IStorageProvider - Refer to `IDistributionStrategy` it accepts `IReadOnlyList<IStorageProvider> providers` 
-        services.AddSingleton<IStorageProvider>(provider => provider.GetRequiredService<FileSystemStorageProvider>());
+        // Forward interfaces to the single ResilientStorageProvider instance
+        services.AddSingleton<IStorageStateProvider>(provider => provider.GetRequiredService<ResilientStorageProvider>());
+        services.AddSingleton<IStorageProvider>(provider => provider.GetRequiredService<ResilientStorageProvider>());
+
+        // Register Database provider for both interfaces as well
+        services.AddSingleton<IStorageStateProvider>(provider => provider.GetRequiredService<DatabaseStorageProvider>());
         services.AddSingleton<IStorageProvider>(provider => provider.GetRequiredService<DatabaseStorageProvider>());
 
         return services;

@@ -26,8 +26,11 @@ public class UploadSessionConfiguration : IEntityTypeConfiguration<UploadSession
             .HasMaxLength(64);
 
         // A session for a given file hash should be unique if it's not in a final state.
-        // For simplicity, we'll enforce uniqueness on the hash.
-        builder.HasIndex(s => s.FileHash).IsUnique();
+        // We allow multiple sessions if the previous ones are Failed (Status = 3).
+        // This enables retrying failed uploads.
+        builder.HasIndex(s => s.FileHash)
+            .IsUnique()
+            .HasFilter("[Status] <> 3");
 
         // Configure the RowVersion for optimistic concurrency control.
         builder.Property(s => s.RowVersion).IsRowVersion();

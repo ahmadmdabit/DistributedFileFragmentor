@@ -4,6 +4,7 @@ using DistributedFileFragmentor.Application.Abstractions.Storage;
 using DistributedFileFragmentor.Domain.Enums;
 using DistributedFileFragmentor.Domain.ValueObjects;
 using DistributedFileFragmentor.Infrastructure.Configuration;
+using DistributedFileFragmentor.Shared.Common;
 
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -27,6 +28,8 @@ public class FileSystemStorageProvider : IStorageProvider
 
     private readonly string _basePath;
     private readonly ILogger<FileSystemStorageProvider> _logger;
+
+    public const int BufferSize = 4096;
 
     public StorageProviderType ProviderType => StorageProviderType.FileSystem;
 
@@ -65,7 +68,7 @@ public class FileSystemStorageProvider : IStorageProvider
         // Optimization: Use SequentialScan to hint the OS to prefetch data
         const FileOptions options = FileOptions.Asynchronous | FileOptions.SequentialScan;
 
-        await using var fileStream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, options);
+        await using var fileStream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, BufferSize, options);
 
         // Reliability: Only seek if supported
         if (data.CanSeek && data.Position != 0)
@@ -149,11 +152,9 @@ public class FileSystemStorageProvider : IStorageProvider
             var lastModifiedTicks = DateTime.MinValue.Ticks;
 
             // Tune MaxDegreeOfParallelism to avoid overwhelming the filesystem.
-            // For local SSD: Environment.ProcessorCount is reasonable.
-            // For network/spinning disk: lower values (4–8) may perform better.
             var parallelOptions = new ParallelOptions
             {
-                MaxDegreeOfParallelism = Environment.ProcessorCount,
+                MaxDegreeOfParallelism = ConcurrencyConfiguration.IOBoundConcurrency,
                 CancellationToken = cancellationToken
             };
 
@@ -245,7 +246,7 @@ public class FileSystemStorageProvider : IStorageProvider
 
             var parallelOptions = new ParallelOptions
             {
-                MaxDegreeOfParallelism = Environment.ProcessorCount,
+                MaxDegreeOfParallelism = ConcurrencyConfiguration.IOBoundConcurrency,
                 CancellationToken = cancellationToken
             };
 
