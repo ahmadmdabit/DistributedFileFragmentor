@@ -14,12 +14,6 @@
     <Project Path="src/Presentation/DistributedFileFragmentor.Console/DistributedFileFragmentor.Console.csproj" />
   </Folder>
   <Folder Name="/tests/" />
-  <Folder Name="/tests/ClassLibraries/">
-    <Project Path="tests/ClassLibraries/DistributedFileFragmentor.Application.Tests/DistributedFileFragmentor.Application.Tests.csproj" />
-    <Project Path="tests/ClassLibraries/DistributedFileFragmentor.Domain.Tests/DistributedFileFragmentor.Domain.Tests.csproj" />
-    <Project Path="tests/ClassLibraries/DistributedFileFragmentor.Infrastructure.Tests/DistributedFileFragmentor.Infrastructure.Tests.csproj" />
-    <Project Path="tests/ClassLibraries/DistributedFileFragmentor.Shared.Common.Tests/DistributedFileFragmentor.Shared.Common.Tests.csproj" />
-  </Folder>
   <Folder Name="/tests/Presentation/">
     <Project Path="tests/Presentation/DistributedFileFragmentor.Console.Tests/DistributedFileFragmentor.Console.Tests.csproj" />
   </Folder>

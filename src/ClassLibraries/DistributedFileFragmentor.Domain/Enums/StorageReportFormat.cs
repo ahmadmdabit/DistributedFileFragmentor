@@ -2,7 +2,8 @@
 
 public enum StorageReportFormat
 {
-    Json = 0,
-    Csv = 1,
-    Markdown = 2,
+    Console = 0,
+    Json = 1,
+    Csv = 2,
+    Markdown = 3,
 }
