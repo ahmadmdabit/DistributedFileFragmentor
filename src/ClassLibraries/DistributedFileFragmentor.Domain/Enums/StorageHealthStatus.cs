@@ -18,5 +18,5 @@ public enum StorageHealthStatus
     /// <summary>
     /// Storage provider is unavailable.
     /// </summary>
-    Unavailable = 2
+    Unavailable = 2,
 }

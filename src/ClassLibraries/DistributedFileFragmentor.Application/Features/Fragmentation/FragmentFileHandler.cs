@@ -18,6 +18,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
+using ZLogger;
+
 namespace DistributedFileFragmentor.Application.Features.Fragmentation;
 
 public sealed class FragmentFileHandler : ICommandHandler<FragmentFileCommand, Guid>
@@ -75,8 +77,7 @@ public sealed class FragmentFileHandler : ICommandHandler<FragmentFileCommand, G
             var existingFile = await _dbContext.FileMetadata
                 .FirstAsync(f => f.Hash == fileHash, cancellationToken)
                 .ConfigureAwait(false);
-            _logger.LogInformation("File '{FileName}' with hash {FileHash} has already been fragmented. Returning existing FileId: {FileId}",
-                fileInfo.Name, fileHash.Value, existingFile.Id);
+            _logger.ZLogInformation($"File '{fileInfo.Name}' with hash {fileHash.Value} has already been fragmented. Returning existing FileId: {existingFile.Id}");
             return existingFile.Id;
         }
 
@@ -149,14 +150,13 @@ public sealed class FragmentFileHandler : ICommandHandler<FragmentFileCommand, G
                 await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            _logger.LogInformation("Successfully fragmented file '{FileName}' into {TotalChunks} chunks. FileId: {FileId}",
-                fileInfo.Name, totalChunks, fileMetadata.Id);
+            _logger.ZLogInformation($"Successfully fragmented file '{fileInfo.Name}' into {totalChunks} chunks. FileId: {fileMetadata.Id}");
 
             return fileMetadata.Id;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to fragment file {FilePath}. Rolling back session {SessionId}", command.FilePath, session.Id);
+            _logger.ZLogError(ex, $"Failed to fragment file {command.FilePath}. Rolling back session {session.Id}");
 
             // Mark session as failed
             session.Status = ProcessStatus.Failed;
@@ -284,7 +284,7 @@ public sealed class FragmentFileHandler : ICommandHandler<FragmentFileCommand, G
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Failed to cleanup chunk {ChunkId}", chunk.Id);
+                _logger.ZLogWarning(ex, $"Failed to cleanup chunk {chunk.Id}");
             }
         });
 

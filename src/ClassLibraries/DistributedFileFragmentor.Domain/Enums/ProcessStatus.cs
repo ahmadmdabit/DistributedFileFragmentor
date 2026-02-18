@@ -8,20 +8,20 @@ public enum ProcessStatus
     /// <summary>
     /// The session has been created but processing has not yet begun.
     /// </summary>
-    Pending,
+    Pending = 0,
 
     /// <summary>
     /// The file is actively being chunked and distributed.
     /// </summary>
-    Processing,
+    Processing = 1,
 
     /// <summary>
     /// All chunks have been successfully distributed and metadata is committed.
     /// </summary>
-    Completed,
+    Completed = 2,
 
     /// <summary>
     /// The process failed and may require manual intervention or cleanup.
     /// </summary>
-    Failed
+    Failed = 3,
 }

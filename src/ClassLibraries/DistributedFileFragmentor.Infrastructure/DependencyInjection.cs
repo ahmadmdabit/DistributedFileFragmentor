@@ -1,9 +1,12 @@
 using DistributedFileFragmentor.Application.Abstractions.Hashing;
+using DistributedFileFragmentor.Application.Abstractions.Maintenance;
+using DistributedFileFragmentor.Application.Abstractions.Reporting;
 using DistributedFileFragmentor.Application.Abstractions.Storage;
 using DistributedFileFragmentor.Application.Chunking;
 using DistributedFileFragmentor.Infrastructure.Configuration;
 using DistributedFileFragmentor.Infrastructure.Data;
 using DistributedFileFragmentor.Infrastructure.Hashing;
+using DistributedFileFragmentor.Infrastructure.Reporting;
 using DistributedFileFragmentor.Infrastructure.Services;
 using DistributedFileFragmentor.Infrastructure.Storage.Decorators;
 using DistributedFileFragmentor.Infrastructure.Storage.Providers;
@@ -68,6 +71,14 @@ public static class DependencyInjection
         // Register Database provider for both interfaces as well
         services.AddSingleton<IStorageStateProvider>(provider => provider.GetRequiredService<DatabaseStorageProvider>());
         services.AddSingleton<IStorageProvider>(provider => provider.GetRequiredService<DatabaseStorageProvider>());
+
+        // Storage Reporters
+        services.AddSingleton<IStorageReporter, CsvStorageReporter>();
+        services.AddSingleton<IStorageReporter, JsonStorageReporter>();
+        services.AddSingleton<IStorageReporter, MarkdownStorageReporter>();
+
+        // Cleanup Service (Infrastructure layer handles storage-specific cleanup)
+        services.AddScoped<ICleanupService, StorageCleanupService>();
 
         return services;
     }

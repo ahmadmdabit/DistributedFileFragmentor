@@ -13,6 +13,8 @@ using Mediator;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
+using ZLogger;
+
 namespace DistributedFileFragmentor.Application.Features.Reassembly;
 
 /// <summary>
@@ -65,7 +67,7 @@ public sealed class ReassembleFileHandler : ICommandHandler<ReassembleFileComman
         if (fileMetadata is null)
             throw new InvalidOperationException($"File metadata with ID '{command.FileId}' not found.");
 
-        _logger.LogInformation("Starting reassembly for file '{FileName}'.", fileMetadata.OriginalFileName);
+        _logger.ZLogInformation($"Starting reassembly for file '{fileMetadata.OriginalFileName}'.");
 
         // Explicitly sort chunks by index to ensure correct file structure
         var sortedChunks = fileMetadata.Chunks.OrderBy(c => c.ChunkIndex).ToList();
@@ -112,7 +114,7 @@ public sealed class ReassembleFileHandler : ICommandHandler<ReassembleFileComman
 
             if (finalHash == fileMetadata.Hash)
             {
-                _logger.LogInformation("Successfully reassembled file '{FileName}'. Integrity verified.", fileMetadata.OriginalFileName);
+                _logger.ZLogInformation($"Successfully reassembled file '{fileMetadata.OriginalFileName}'. Integrity verified.");
                 return Unit.Value;
             }
 
@@ -158,7 +160,7 @@ public sealed class ReassembleFileHandler : ICommandHandler<ReassembleFileComman
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error in chunk producer.");
+            _logger.ZLogError(ex, $"Error in chunk producer.");
             throw;
         }
         finally
@@ -228,12 +230,12 @@ public sealed class ReassembleFileHandler : ICommandHandler<ReassembleFileComman
             if (File.Exists(outputPath))
             {
                 File.Delete(outputPath);
-                _logger.LogWarning("Deleted partially reassembled file at '{OutputPath}' due to an error.", outputPath);
+                _logger.ZLogWarning($"Deleted partially reassembled file at '{outputPath}' due to an error.");
             }
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to clean up partially reassembled file at '{OutputPath}'.", outputPath);
+            _logger.ZLogError(ex, $"Failed to clean up partially reassembled file at '{outputPath}'.");
         }
     }
 }

@@ -86,7 +86,7 @@ public sealed class BatchDeleteHandler : ICommandHandler<BatchDeleteCommand, Bat
         }
         catch (OperationCanceledException)
         {
-            _logger.ZLogWarning("Batch deletion was cancelled.");
+            _logger.ZLogWarning($"Batch deletion was cancelled.");
             throw;
         }
 
