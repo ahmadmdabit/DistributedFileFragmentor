@@ -182,7 +182,14 @@ public sealed class ReassembleFileHandler : ICommandHandler<ReassembleFileComman
                 throw new InvalidOperationException($"Provider '{chunk.StorageProviderType}' not found.");
 
             var chunkStream = await provider.DownloadChunkAsync(chunk.StorageReference, ct).ConfigureAwait(false);
-            return (chunk.ChunkIndex, chunkStream, chunk.Hash);
+            
+            // Buffer to MemoryStream to make it seekable (required for hashing)
+            var memoryStream = new MemoryStream();
+            await chunkStream.CopyToAsync(memoryStream, ct).ConfigureAwait(false);
+            await chunkStream.DisposeAsync().ConfigureAwait(false);
+            memoryStream.Position = 0;
+            
+            return (chunk.ChunkIndex, memoryStream, chunk.Hash);
         }
         finally
         {

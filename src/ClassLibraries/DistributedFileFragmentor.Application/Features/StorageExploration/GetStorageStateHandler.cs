@@ -125,6 +125,7 @@ public sealed class GetStorageStateHandler : IQueryHandler<GetStorageStateQuery,
     /// <summary>
     /// Queries file metadata and chunk distribution from the database.
     /// Fix #7 & #8: Server-side projection eliminates eager loading and N+1 query pattern.
+    /// Fix #11: Split query to avoid untranslatable GroupBy in projection - load data then group in-memory.
     /// </summary>
     private async ValueTask<IReadOnlyList<FileMetadataInfo>> QueryFileMetadata(CancellationToken cancellationToken)
     {
@@ -132,20 +133,35 @@ public sealed class GetStorageStateHandler : IQueryHandler<GetStorageStateQuery,
         // For a system with 100k files and 10M chunks, this request will time out or crash the server.
         // TODO: Fix: Reporting on "All Files" cannot be a single synchronous list return. It requires Pagination or Streaming.
         // Immediate Mitigation: If this is an admin tool, enforce a Take(1000) limit or require a date range filter.
-        return await _dbContext.FileMetadata
+        
+        // Load file metadata with chunks (server-side)
+        var filesWithChunks = await _dbContext.FileMetadata
             .AsNoTracking()
+            .Select(f => new
+            {
+                f.Id,
+                f.OriginalFileName,
+                Hash = f.Hash.Value,
+                f.OriginalFileSize,
+                f.TotalChunks,
+                Chunks = f.Chunks.Select(c => c.StorageProviderType).ToList()
+            })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        // Perform GroupBy in-memory (client-side)
+        return filesWithChunks
             .Select(f => new FileMetadataInfo(
                 f.Id,
                 f.OriginalFileName,
-                f.Hash.Value,
+                f.Hash,
                 f.OriginalFileSize,
                 f.TotalChunks,
                 f.Chunks
-                    .GroupBy(c => c.StorageProviderType)
+                    .GroupBy(c => c)
                     .ToDictionary(g => g.Key, g => g.Count())
                     .AsReadOnly()))
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
+            .ToList();
     }
 
     /// <summary>

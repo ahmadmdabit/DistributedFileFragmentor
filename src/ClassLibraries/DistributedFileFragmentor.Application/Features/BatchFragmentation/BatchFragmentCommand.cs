@@ -10,4 +10,4 @@ namespace DistributedFileFragmentor.Application.Features.BatchFragmentation;
 public sealed record BatchFragmentCommand(
     IEnumerable<string> FilePaths,
     IProgress<int>? Progress = null
-) : ICommand;
+) : ICommand<BatchFragmentResult>;

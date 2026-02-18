@@ -1,3 +1,4 @@
+using DistributedFileFragmentor.Application.Abstractions.Data;
 using DistributedFileFragmentor.Application.Abstractions.Hashing;
 using DistributedFileFragmentor.Application.Abstractions.Maintenance;
 using DistributedFileFragmentor.Application.Abstractions.Reporting;
@@ -43,6 +44,10 @@ public static class DependencyInjection
             options.UseSqlServer(connectionString,
                 b => b.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName)));
 
+        // Register IAppDbContext for scoped access
+        services.AddScoped<IAppDbContext>(provider =>
+            provider.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContext());
+
         // Hashing
         services.AddSingleton<IStreamHasher, Sha256StreamHasher>();
 
@@ -71,6 +76,28 @@ public static class DependencyInjection
         // Register Database provider for both interfaces as well
         services.AddSingleton<IStorageStateProvider>(provider => provider.GetRequiredService<DatabaseStorageProvider>());
         services.AddSingleton<IStorageProvider>(provider => provider.GetRequiredService<DatabaseStorageProvider>());
+
+        // Register collection of IStorageStateProvider for GetStorageStateHandler
+        services.AddSingleton<IReadOnlyList<IStorageStateProvider>>(provider =>
+        {
+            var providers = new List<IStorageStateProvider>
+            {
+                provider.GetRequiredService<ResilientStorageProvider>(),
+                provider.GetRequiredService<DatabaseStorageProvider>()
+            };
+            return providers.AsReadOnly();
+        });
+
+        // Register collection of IStorageProvider for FragmentFileHandler
+        services.AddSingleton<IReadOnlyList<IStorageProvider>>(provider =>
+        {
+            var providers = new List<IStorageProvider>
+            {
+                provider.GetRequiredService<ResilientStorageProvider>(),
+                provider.GetRequiredService<DatabaseStorageProvider>()
+            };
+            return providers.AsReadOnly();
+        });
 
         // Storage Reporters
         services.AddSingleton<IStorageReporter, CsvStorageReporter>();

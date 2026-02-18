@@ -4,6 +4,7 @@ using System.CommandLine.Parsing;
 using DistributedFileFragmentor.Application;
 using DistributedFileFragmentor.Application.Behaviors;
 using DistributedFileFragmentor.Console.Commands;
+using DistributedFileFragmentor.Console.Services;
 using DistributedFileFragmentor.Infrastructure;
 
 using Mediator;
@@ -47,6 +48,15 @@ builder.Services.AddApplicationServices();
 builder.Services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<,>));
 
 builder.Services.AddInfrastructureServices(builder.Configuration);
+
+// Register Console services
+builder.Services.AddSingleton<IFilePathValidator, FilePathValidator>();
+builder.Services.AddSingleton<IGlobPatternResolver>(provider =>
+{
+    var validator = provider.GetRequiredService<IFilePathValidator>();
+    var logger = provider.GetRequiredService<ILogger<GlobPatternResolver>>();
+    return new GlobPatternResolver(validator, logger);
+});
 
 using var host = builder.Build();
 

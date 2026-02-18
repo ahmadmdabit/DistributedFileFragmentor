@@ -71,9 +71,28 @@ internal static class BatchFragmentCommand
                 var progress = new Services.ConsoleProgressReporter(filePaths.Count, logger);
                 var batchCommand = new Application.Features.BatchFragmentation.BatchFragmentCommand(filePaths, progress);
 
-                await mediator.Send(batchCommand, ct).ConfigureAwait(false);
+                var result = await mediator.Send(batchCommand, ct).ConfigureAwait(false);
 
                 logger.ZLogInformation($"SUCCESS: Batch fragmentation completed.");
+                logger.ZLogInformation($"Successful: {result.SuccessfulFiles.Count}, Failed: {result.FailedFiles.Count}");
+                
+                if (result.SuccessfulFiles.Any())
+                {
+                    logger.ZLogInformation($"Successfully fragmented files:");
+                    foreach (var (path, fileId) in result.SuccessfulFiles)
+                    {
+                        logger.ZLogInformation($"  - {path} -> {fileId}");
+                    }
+                }
+                
+                if (result.FailedFiles.Any())
+                {
+                    logger.ZLogWarning($"Failed files:");
+                    foreach (var (path, error) in result.FailedFiles)
+                    {
+                        logger.ZLogWarning($"  - {path}: {error}");
+                    }
+                }
             }
             catch (OperationCanceledException)
             {

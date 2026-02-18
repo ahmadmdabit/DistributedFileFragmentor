@@ -1,10 +1,12 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
 
+using DistributedFileFragmentor.Application.Abstractions.Data;
 using DistributedFileFragmentor.Console.Services;
 
 using Mediator;
 
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -90,11 +92,23 @@ internal static class BatchReassembleCommand
                 logger.ZLogInformation($"Initiating batch reassembly for {ids.Length} files");
                 logger.ZLogInformation($"Processing {ids.Length} file(s)...");
 
-                // Direct allocation - no ArrayPool overhead
+                // Query database for original filenames
+                using var scope = services.CreateScope();
+                var dbContext = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
+                
+                var fileMetadata = await dbContext.FileMetadata
+                    .Where(f => ids.Contains(f.Id))
+                    .Select(f => new { f.Id, f.OriginalFileName })
+                    .ToListAsync(ct)
+                    .ConfigureAwait(false);
+
+                // Build reassembly requests with original filenames
                 var requests = new List<(Guid, string)>(ids.Length);
-                for (int i = 0; i < ids.Length; i++)
+                foreach (var id in ids)
                 {
-                    requests.Add((ids[i], Path.Combine(outputDir, $"reassembled_{ids[i]}")));
+                    var metadata = fileMetadata.FirstOrDefault(m => m.Id == id);
+                    var fileName = metadata?.OriginalFileName ?? $"reassembled_{id}";
+                    requests.Add((id, Path.Combine(outputDir, fileName)));
                 }
 
                 var progress = new ConsoleProgressReporter(ids.Length, logger);

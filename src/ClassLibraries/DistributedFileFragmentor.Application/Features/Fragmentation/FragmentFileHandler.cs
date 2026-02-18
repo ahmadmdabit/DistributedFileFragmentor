@@ -124,7 +124,25 @@ public sealed class FragmentFileHandler : ICommandHandler<FragmentFileCommand, G
 
             // Optimized: Save the parent entities first (Session and FileMetadata)
             // This ensures the records exist before we start batch-inserting related chunks
-            await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (DbUpdateException ex) when (ex.InnerException?.Message?.Contains("IX_FileMetadata_Hash") == true)
+            {
+                // Race condition: Another parallel operation inserted the same file hash
+                // Query for the existing file and return its ID
+                var existingFile = await _dbContext.FileMetadata
+                    .FirstAsync(f => f.Hash == fileHash, cancellationToken)
+                    .ConfigureAwait(false);
+                
+                _logger.ZLogInformation($"File '{fileInfo.Name}' with hash {fileHash.Value} was concurrently fragmented. Returning existing FileId: {existingFile.Id}");
+                
+                // Cleanup uploaded chunks since we're using the existing file
+                await CleanupChunksAsync(concurrentChunks, CancellationToken.None).ConfigureAwait(false);
+                
+                return existingFile.Id;
+            }
 
             // Optimized: Bulk collection assignment replaced with explicit batching
             // This prevents the EF Core Change Tracker from bloating for files with 10,000+ chunks

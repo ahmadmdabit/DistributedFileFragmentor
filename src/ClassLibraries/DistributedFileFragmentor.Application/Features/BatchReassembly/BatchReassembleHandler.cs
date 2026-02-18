@@ -3,6 +3,7 @@ using DistributedFileFragmentor.Shared.Common;
 
 using Mediator;
 
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 using ZLogger;
@@ -11,21 +12,21 @@ namespace DistributedFileFragmentor.Application.Features.BatchReassembly;
 
 /// <summary>
 /// Handles batch reassembly of multiple fragmented files.
-/// Processes each file sequentially and logs success/failure metrics.
+/// Processes each file in parallel with isolated scopes to prevent DbContext concurrency issues.
 /// </summary>
 public sealed class BatchReassembleHandler : ICommandHandler<BatchReassembleCommand>
 {
-    private readonly IMediator _mediator;
+    private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<BatchReassembleHandler> _logger;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="BatchReassembleHandler"/> class.
     /// </summary>
-    /// <param name="mediator">The mediator for sending reassembly commands.</param>
+    /// <param name="scopeFactory">Factory for creating service scopes for parallel operations.</param>
     /// <param name="logger">The logger for recording batch operation events.</param>
-    public BatchReassembleHandler(IMediator mediator, ILogger<BatchReassembleHandler> logger)
+    public BatchReassembleHandler(IServiceScopeFactory scopeFactory, ILogger<BatchReassembleHandler> logger)
     {
-        _mediator = mediator;
+        _scopeFactory = scopeFactory;
         _logger = logger;
     }
 
@@ -57,7 +58,11 @@ public sealed class BatchReassembleHandler : ICommandHandler<BatchReassembleComm
             await semaphore.WaitAsync(linkedCts.Token).ConfigureAwait(false);
             try
             {
-                await _mediator.Send(new ReassembleFileCommand(request.FileId, request.OutputPath), linkedCts.Token).ConfigureAwait(false);
+                // Create isolated scope for each parallel operation to prevent DbContext sharing
+                await using var scope = _scopeFactory.CreateAsyncScope();
+                var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+                
+                await mediator.Send(new ReassembleFileCommand(request.FileId, request.OutputPath), linkedCts.Token).ConfigureAwait(false);
                 _logger.ZLogInformation($"Successfully reassembled file '{request.FileId}' to '{request.OutputPath}'");
                 Interlocked.Increment(ref successCount);
             }
