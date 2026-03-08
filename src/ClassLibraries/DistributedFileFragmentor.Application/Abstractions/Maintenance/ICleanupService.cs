@@ -42,14 +42,16 @@ public interface ICleanupService
     /// Counts orphaned chunk files in the filesystem (files with no corresponding ChunkMetadata).
     /// Used for dry-run mode to preview cleanup impact.
     /// </summary>
+    /// <param name="progress">Optional progress reporter for long-running operations.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     /// <returns>Number of orphaned files found.</returns>
-    ValueTask<int> CountOrphanedFilesAsync(CancellationToken cancellationToken);
+    ValueTask<int> CountOrphanedFilesAsync(IProgress<int>? progress, CancellationToken cancellationToken);
 
     /// <summary>
     /// Deletes orphaned chunk files from the filesystem (files with no corresponding ChunkMetadata).
     /// </summary>
+    /// <param name="progress">Optional progress reporter for long-running operations.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>Number of files deleted.</returns>
-    ValueTask<int> CleanupOrphanedFilesAsync(CancellationToken cancellationToken);
+    /// <returns>Tuple containing (Deleted: number of files successfully deleted, Failed: number of files that failed to delete).</returns>
+    ValueTask<(int Deleted, int Failed)> CleanupOrphanedFilesAsync(IProgress<int>? progress, CancellationToken cancellationToken);
 }

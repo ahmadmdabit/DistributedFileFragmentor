@@ -10,6 +10,8 @@ namespace DistributedFileFragmentor.Application.Features.Maintenance;
 /// </summary>
 /// <param name="DryRun">If true, only reports orphaned chunks without deleting them.</param>
 /// <param name="ProviderFilter">Optional provider key to limit cleanup scope (e.g., "FileSystem", "Database").</param>
+/// <param name="Progress">Optional progress reporter for long-running operations.</param>
 public sealed record CleanupOrphanedChunksCommand(
     bool DryRun = false,
-    StorageProviderType ProviderFilter = StorageProviderType.Unknown) : ICommand<CleanupResult>;
+    StorageProviderType ProviderFilter = StorageProviderType.Unknown,
+    IProgress<int>? Progress = null) : ICommand<CleanupResult>;

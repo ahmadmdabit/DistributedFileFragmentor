@@ -85,7 +85,7 @@ internal static class StorageInsightsCommand
                     providerEnum = StorageProviderType.Unknown;
                 }
 
-                if (!Enum.TryParse<StorageReportFormat>(format, out var formatEnum))
+                if (!Enum.TryParse<StorageReportFormat>(format, ignoreCase: true, out var formatEnum))
                 {
                     format = "console";
                     formatEnum = StorageReportFormat.Console;
@@ -199,11 +199,26 @@ internal static class StorageInsightsCommand
         var directory = Path.GetDirectoryName(outputPath);
         if (string.IsNullOrEmpty(directory)) directory = Directory.GetCurrentDirectory();
 
-        // Ensure directory exists
-        Directory.CreateDirectory(directory);
+        // Validate directory writability before attempting writes
+        try
+        {
+            Directory.CreateDirectory(directory);
+            
+            // Verify directory exists and is writable
+            if (!Directory.Exists(directory))
+            {
+                throw new InvalidOperationException($"Failed to create or access directory: {directory}");
+            }
+        }
+        catch (Exception ex) when (ex is not InvalidOperationException)
+        {
+            throw new InvalidOperationException($"Cannot access output directory '{directory}': {ex.Message}", ex);
+        }
 
         // Generate artifacts
         var artifacts = await reporter.GenerateAsync(result, baseName, ct);
+
+        var failedFiles = new List<(string Path, string Error)>();
 
         foreach (var artifact in artifacts)
         {
@@ -219,8 +234,49 @@ internal static class StorageInsightsCommand
                 finalPath = Path.Combine(directory, $"{baseName}{artifact.FileNameSuffix}");
             }
 
-            await File.WriteAllTextAsync(finalPath, artifact.Content, ct);
-            logger.ZLogInformation($"Generated: {finalPath}");
+            try
+            {
+                // Validate artifact content before write
+                if (string.IsNullOrEmpty(artifact.Content))
+                {
+                    logger.ZLogWarning($"Artifact for '{finalPath}' has empty content. Skipping write.");
+                    failedFiles.Add((finalPath, "Empty content"));
+                    continue;
+                }
+
+                await File.WriteAllTextAsync(finalPath, artifact.Content, ct);
+                logger.ZLogInformation($"Generated: {finalPath}");
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                var errorMsg = $"Permission denied writing to '{finalPath}': {ex.Message}";
+                logger.ZLogError(ex, $"Permission denied writing to '{finalPath}': {ex.Message}");
+                failedFiles.Add((finalPath, errorMsg));
+            }
+            catch (DirectoryNotFoundException ex)
+            {
+                var errorMsg = $"Directory not found for '{finalPath}': {ex.Message}";
+                logger.ZLogError(ex, $"Directory not found for '{finalPath}': {ex.Message}");
+                failedFiles.Add((finalPath, errorMsg));
+            }
+            catch (IOException ex)
+            {
+                var errorMsg = $"I/O error writing to '{finalPath}': {ex.Message}";
+                logger.ZLogError(ex, $"I/O error writing to '{finalPath}': {ex.Message}");
+                failedFiles.Add((finalPath, errorMsg));
+            }
+            catch (Exception ex)
+            {
+                var errorMsg = $"Unexpected error writing to '{finalPath}': {ex.Message}";
+                logger.ZLogError(ex, $"Unexpected error writing to '{finalPath}': {ex.Message}");
+                failedFiles.Add((finalPath, errorMsg));
+            }
+        }
+
+        if (failedFiles.Count > 0)
+        {
+            var failureDetails = string.Join("; ", failedFiles.Select(f => $"{f.Path} ({f.Error})"));
+            throw new InvalidOperationException($"Report generation completed with {failedFiles.Count} file write failure(s): {failureDetails}");
         }
 
         logger.ZLogInformation($"Report generation completed successfully.");

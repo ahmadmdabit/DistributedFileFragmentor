@@ -151,14 +151,15 @@ dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- stora
 
 ### Cleanup Orphaned Chunks
 ```cmd
-# Dry run
+# Dry run (preview orphaned chunks)
 dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- cleanup --dry-run
 
-# Execute cleanup
+# Execute cleanup (delete orphaned chunks)
 dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- cleanup
 
-# Filter by provider
-dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- cleanup --provider FileSystem
+# Filter by provider (case-insensitive)
+dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- cleanup --provider filesystem
+dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- cleanup --provider database
 ```
 
 ## Key Implementation Details
@@ -180,7 +181,7 @@ Batch operations use `IServiceScopeFactory` to create isolated scopes per parall
 - 100-500MB: 50MB chunks
 - 500MB-2GB: 100MB chunks
 - 2-10GB: 200MB chunks
-- > 10GB: 500MB chunks
+- \> 10GB: 500MB chunks
 
 ### Memory Efficiency
 - `MemoryPool<byte>` for chunk buffering

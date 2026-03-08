@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 using DistributedFileFragmentor.Application.Abstractions.Maintenance;
 using DistributedFileFragmentor.Infrastructure.Configuration;
 using DistributedFileFragmentor.Infrastructure.Data;
@@ -45,6 +47,11 @@ internal class StorageCleanupService : ICleanupService
     // Parallelism for file deletion within a batch (tune based on disk type: 4 for SSD, 2 for HDD)
     private const int DeletionParallelism = 4;
 
+    // Progress reporting configuration
+    private DateTime lastProgressReport = DateTime.UtcNow;
+    private const int ProgressReportInterval = 1000; // Report every 1000 files
+    private static readonly TimeSpan ProgressTimeInterval = TimeSpan.FromSeconds(10); // Or every 10 seconds
+
     public StorageCleanupService(
         IDbContextFactory<AppDbContext> dbContextFactory,
         IOptions<FileSystemStorageOptions> fileSystemOptions,
@@ -85,33 +92,49 @@ internal class StorageCleanupService : ICleanupService
     }
 
     /// <inheritdoc/>
-    public async ValueTask<int> CountOrphanedFilesAsync(CancellationToken cancellationToken)
+    public async ValueTask<int> CountOrphanedFilesAsync(IProgress<int>? progress, CancellationToken cancellationToken)
     {
-        return await ProcessFileSystemBatchAsync(dryRun: true, cancellationToken).ConfigureAwait(false);
+        var (deleted, _) = await ProcessFileSystemBatchAsync(dryRun: true, progress, cancellationToken).ConfigureAwait(false);
+        return deleted;
     }
 
     /// <inheritdoc/>
-    public async ValueTask<int> CleanupOrphanedFilesAsync(CancellationToken cancellationToken)
+    public async ValueTask<(int Deleted, int Failed)> CleanupOrphanedFilesAsync(IProgress<int>? progress, CancellationToken cancellationToken)
     {
-        return await ProcessFileSystemBatchAsync(dryRun: false, cancellationToken).ConfigureAwait(false);
+        return await ProcessFileSystemBatchAsync(dryRun: false, progress, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Core logic for filesystem cleanup.
     /// Iterates files in batches, verifies against DB, and deletes orphans.
     /// FIX C3: Batched processing ensures constant memory usage regardless of dataset size.
+    /// FIX C4: Apply consistent path resolution logic matching FileSystemStorageProvider.
+    /// FIX C5: Throw exception on path failure instead of silently returning 0 (distinguishes "no orphans" from "operation failed").
     /// </summary>
-    private async ValueTask<int> ProcessFileSystemBatchAsync(bool dryRun, CancellationToken cancellationToken)
+    private async ValueTask<(int Deleted, int Failed)> ProcessFileSystemBatchAsync(
+        bool dryRun, 
+        IProgress<int>? progress, 
+        CancellationToken cancellationToken)
     {
-        var basePath = _fileSystemOptions.Value.BasePath;
-        if (string.IsNullOrEmpty(basePath) || !Directory.Exists(basePath))
+        var configPath = _fileSystemOptions.Value.BasePath;
+        
+        // Apply same resolution logic as FileSystemStorageProvider
+        // Resolve relative paths to absolute paths using AppContext.BaseDirectory
+        var basePath = string.IsNullOrWhiteSpace(configPath)
+            ? Path.Combine(AppContext.BaseDirectory, "FileStorageChunks")
+            : Path.IsPathRooted(configPath)
+                ? configPath
+                : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, configPath));
+        
+        if (!Directory.Exists(basePath))
         {
-            _logger.ZLogWarning($"FileSystem base path not found or inaccessible");
-            return 0;
+            throw new DirectoryNotFoundException($"FileSystem base path not found or inaccessible: {basePath}");
         }
 
         var totalProcessed = 0;
+        var totalFailed = 0;
         var batch = new List<(string Path, Guid Id)>(BatchSize);
+        lastProgressReport = DateTime.UtcNow;
 
         // Use a separate DbContext for the batch verification loop
         await using var context = await _dbContextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
@@ -128,8 +151,13 @@ internal class StorageCleanupService : ICleanupService
 
                 if (batch.Count >= BatchSize)
                 {
-                    totalProcessed += await ProcessBatchAsync(context, batch, dryRun, cancellationToken).ConfigureAwait(false);
+                    var (processed, failed) = await ProcessBatchAsync(context, batch, dryRun, cancellationToken).ConfigureAwait(false);
+                    totalProcessed += processed;
+                    totalFailed += failed;
                     batch.Clear();
+                    
+                    // Report progress
+                    ReportProgress(progress, totalProcessed);
                 }
             }
         }
@@ -137,13 +165,18 @@ internal class StorageCleanupService : ICleanupService
         // Process remaining items
         if (batch.Count > 0)
         {
-            totalProcessed += await ProcessBatchAsync(context, batch, dryRun, cancellationToken).ConfigureAwait(false);
+            var (processed, failed) = await ProcessBatchAsync(context, batch, dryRun, cancellationToken).ConfigureAwait(false);
+            totalProcessed += processed;
+            totalFailed += failed;
+            
+            // Final progress report
+            ReportProgress(progress, totalProcessed, force: true);
         }
 
-        return totalProcessed;
+        return (totalProcessed, totalFailed);
     }
 
-    private async Task<int> ProcessBatchAsync(
+    private async Task<(int Deleted, int Failed)> ProcessBatchAsync(
         AppDbContext context,
         List<(string Path, Guid Id)> batch,
         bool dryRun,
@@ -168,12 +201,12 @@ internal class StorageCleanupService : ICleanupService
 
         if (orphansToDelete.Count == 0)
         {
-            return 0;
+            return (0, 0);
         }
 
         if (dryRun)
         {
-            return orphansToDelete.Count;
+            return (orphansToDelete.Count, 0);
         }
 
         // Hybrid approach: Parallel file deletion with controlled concurrency
@@ -184,6 +217,7 @@ internal class StorageCleanupService : ICleanupService
         };
 
         var deleted = 0;
+        var failed = 0;
 
         await Parallel.ForEachAsync(orphansToDelete, parallelOptions, async (item, ct) =>
         {
@@ -195,12 +229,62 @@ internal class StorageCleanupService : ICleanupService
             }
             catch (Exception ex)
             {
-                _logger.ZLogError(ex, $"Failed to delete chunk file: {item.Id}");
+                Interlocked.Increment(ref failed);
+                
+                // Safely get file info (file may be deleted/inaccessible)
+                var fileInfo = TryGetFileInfo(item.Path);
+                var sizeInfo = fileInfo != null ? $"{fileInfo.Length} bytes" : "unknown size";
+                
+                _logger.ZLogError(ex, 
+                    $"Failed to delete chunk file | ID: {item.Id} | Path: {item.Path} | Size: {sizeInfo} | Error: {ex.GetType().Name}");
             }
 
             await ValueTask.CompletedTask;
         }).ConfigureAwait(false);
 
-        return deleted;
+        if (failed > 0)
+        {
+            _logger.ZLogWarning($"Partial deletion: {deleted} deleted, {failed} failed");
+        }
+
+        return (deleted, failed);
+    }
+
+    /// <summary>
+    /// Reports progress at configurable intervals to avoid excessive logging.
+    /// Reports every 1000 files OR every 10 seconds, whichever comes first.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void ReportProgress(IProgress<int>? progress, int totalProcessed, bool force = false)
+    {
+        if (progress == null) return;
+        
+        var now = DateTime.UtcNow;
+        var shouldReport = force || 
+                          totalProcessed % ProgressReportInterval == 0 || 
+                          (now - lastProgressReport) >= ProgressTimeInterval;
+        
+        if (shouldReport)
+        {
+            progress.Report(totalProcessed); // Progress logging now delegated to SimpleProgressReporter.Report()
+            lastProgressReport = now;
+        }
+    }
+
+    /// <summary>
+    /// Safely retrieves file information without throwing exceptions.
+    /// Used for error logging when file may be deleted or inaccessible.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static FileInfo? TryGetFileInfo(string path)
+    {
+        try
+        {
+            return new FileInfo(path);
+        }
+        catch
+        {
+            return null;
+        }
     }
 }

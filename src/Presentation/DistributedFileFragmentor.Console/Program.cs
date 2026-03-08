@@ -34,7 +34,15 @@ var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 var connString = builder.Configuration.GetConnectionString("DefaultConnection");
 
 builder.Logging.ClearProviders();
-builder.Logging.AddZLoggerConsole();
+builder.Logging.AddZLoggerConsole(options =>
+{
+    options.UsePlainTextFormatter(formatter =>
+    {
+        formatter.SetPrefixFormatter($"{0:utc-longdate} [{1:short}] ", (in MessageTemplate template, in LogInfo info) => template.Format(info.Timestamp, info.LogLevel));
+        formatter.SetSuffixFormatter($" ({0})", (in MessageTemplate template, in LogInfo info) => template.Format(info.Category));
+        formatter.SetExceptionFormatter((writer, ex) => Utf8StringInterpolation.Utf8String.Format(writer, $"\n{ex}"));
+    });
+});
 builder.Logging.AddZLoggerRollingFile(
     options =>
     {
@@ -42,6 +50,13 @@ builder.Logging.AddZLoggerRollingFile(
             Path.Combine(AppContext.BaseDirectory, "logs", $"app-{timestamp:yyyy-MM-dd}.{sequenceNumber:D4}.log");
         options.RollingInterval = RollingInterval.Day;
         options.RollingSizeKB = 10240; // 10 MB
+
+        options.UsePlainTextFormatter(formatter =>
+        {
+            formatter.SetPrefixFormatter($"{0:utc-longdate} [{1:short}] ", (in MessageTemplate template, in LogInfo info) => template.Format(info.Timestamp, info.LogLevel));
+            formatter.SetSuffixFormatter($" ({0})", (in MessageTemplate template, in LogInfo info) => template.Format(info.Category));
+            formatter.SetExceptionFormatter((writer, ex) => Utf8StringInterpolation.Utf8String.Format(writer, $"\n{ex}"));
+        });
     });
 
 builder.Services.AddApplicationServices(); 

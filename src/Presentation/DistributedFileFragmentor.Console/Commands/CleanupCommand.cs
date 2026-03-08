@@ -51,32 +51,57 @@ internal static class CleanupCommand
             {
                 logger.ZLogInformation($"Initiating cleanup operation (Dry Run: {dryRun})");
 
-                if (!Enum.TryParse<StorageProviderType>(provider, out var providerEnum))
+                if (!Enum.TryParse<StorageProviderType>(provider, ignoreCase: true, out var providerEnum))
                 {
-                    provider = null; // Treat invalid provider as "all"
+                    if (!string.IsNullOrWhiteSpace(provider))
+                    {
+                        logger.ZLogWarning($"Invalid provider '{provider}'. Valid options: FileSystem, Database. Processing all providers.");
+                    }
                     providerEnum = StorageProviderType.Unknown;
                 }
+                else if (providerEnum != StorageProviderType.Unknown)
+                {
+                    logger.ZLogInformation($"Filtering cleanup to provider: {providerEnum}");
+                }
 
-                var cleanupCommand = new CleanupOrphanedChunksCommand(dryRun, providerEnum);
+                // Create progress reporter for long-running operations
+                var progress = new Services.SimpleProgressReporter(logger);
+
+                var cleanupCommand = new CleanupOrphanedChunksCommand(dryRun, providerEnum, progress);
                 var result = await mediator.Send(cleanupCommand, ct);
 
                 // Render results
                 if (dryRun)
                 {
                     logger.ZLogInformation($"Dry run completed. Found {result.TotalOrphaned} orphaned chunk(s).");
-                    logger.ZLogInformation($"Run without --dry-run to delete them.");
+                    if (result.TotalOrphaned > 0)
+                    {
+                        logger.ZLogInformation($"Run without --dry-run to delete them.");
+                    }
                 }
                 else
                 {
                     logger.ZLogInformation($"Cleanup completed. Deleted {result.TotalDeleted} orphaned chunk(s).");
                 }
 
-                // Show per-provider breakdown
+                // Show per-provider breakdown (all providers, including failures)
                 foreach (var providerResult in result.ProviderResults)
                 {
-                    if (providerResult.OrphanedCount > 0)
+                    if (providerResult.HasError)
+                    {
+                        logger.ZLogError($"  {providerResult.ProviderType}: ERROR - {providerResult.ErrorMessage}");
+                    }
+                    else if (providerResult.FailedCount > 0)
+                    {
+                        logger.ZLogWarning($"  {providerResult.ProviderType}: {providerResult.DeletedCount} deleted, {providerResult.FailedCount} FAILED");
+                    }
+                    else if (providerResult.OrphanedCount > 0)
                     {
                         logger.ZLogInformation($"  {providerResult.ProviderType}: {providerResult.OrphanedCount} orphaned, {providerResult.DeletedCount} deleted");
+                    }
+                    else
+                    {
+                        logger.ZLogInformation($"  {providerResult.ProviderType}: No orphaned chunks found");
                     }
                 }
             }

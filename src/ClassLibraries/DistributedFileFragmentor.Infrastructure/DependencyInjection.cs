@@ -99,6 +99,9 @@ public static class DependencyInjection
             return providers.AsReadOnly();
         });
 
+        // Storage Provider Factory for lazy initialization and fault isolation
+        services.AddScoped<IStorageProviderFactory, StorageProviderFactory>();
+
         // Storage Reporters
         services.AddSingleton<IStorageReporter, CsvStorageReporter>();
         services.AddSingleton<IStorageReporter, JsonStorageReporter>();
