@@ -22,10 +22,10 @@ public sealed class MarkdownStorageReporter : IStorageReporter
     private const int EstimatedHeaderSize = 512;
     private const int EstimatedBytesPerProviderRow = 120;
     private const int EstimatedBytesPerFileRow = 180;
-    
+
     // Fix #8: Explicit constant for hash preview length (reasonable default for readability)
     private const int HashPreviewLength = 16;
-    
+
     private const string MarkdownMediaType = "text/markdown";
 
     /// <inheritdoc/>

@@ -133,10 +133,11 @@ public sealed class GetStorageStateHandler : IQueryHandler<GetStorageStateQuery,
         // For a system with 100k files and 10M chunks, this request will time out or crash the server.
         // TODO: Fix: Reporting on "All Files" cannot be a single synchronous list return. It requires Pagination or Streaming.
         // Immediate Mitigation: If this is an admin tool, enforce a Take(1000) limit or require a date range filter.
-        
-        // Load file metadata with chunks (server-side)
+
+        // Load file metadata with chunks (server-side) - limited to 1000 rows
         var filesWithChunks = await _dbContext.FileMetadata
             .AsNoTracking()
+            .Take(1000)
             .Select(f => new
             {
                 f.Id,

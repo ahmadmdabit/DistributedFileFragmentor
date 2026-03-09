@@ -1,10 +1,13 @@
 using System.CommandLine;
+
 using DistributedFileFragmentor.Application.Features.Maintenance;
 using DistributedFileFragmentor.Domain.Enums;
 
 using Mediator;
+
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+
 using ZLogger;
 
 namespace DistributedFileFragmentor.Console.Commands;
@@ -68,42 +71,7 @@ internal static class CleanupCommand
                 var progress = new Services.SimpleProgressReporter(logger);
 
                 var cleanupCommand = new CleanupOrphanedChunksCommand(dryRun, providerEnum, progress);
-                var result = await mediator.Send(cleanupCommand, ct);
-
-                // Render results
-                if (dryRun)
-                {
-                    logger.ZLogInformation($"Dry run completed. Found {result.TotalOrphaned} orphaned chunk(s).");
-                    if (result.TotalOrphaned > 0)
-                    {
-                        logger.ZLogInformation($"Run without --dry-run to delete them.");
-                    }
-                }
-                else
-                {
-                    logger.ZLogInformation($"Cleanup completed. Deleted {result.TotalDeleted} orphaned chunk(s).");
-                }
-
-                // Show per-provider breakdown (all providers, including failures)
-                foreach (var providerResult in result.ProviderResults)
-                {
-                    if (providerResult.HasError)
-                    {
-                        logger.ZLogError($"  {providerResult.ProviderType}: ERROR - {providerResult.ErrorMessage}");
-                    }
-                    else if (providerResult.FailedCount > 0)
-                    {
-                        logger.ZLogWarning($"  {providerResult.ProviderType}: {providerResult.DeletedCount} deleted, {providerResult.FailedCount} FAILED");
-                    }
-                    else if (providerResult.OrphanedCount > 0)
-                    {
-                        logger.ZLogInformation($"  {providerResult.ProviderType}: {providerResult.OrphanedCount} orphaned, {providerResult.DeletedCount} deleted");
-                    }
-                    else
-                    {
-                        logger.ZLogInformation($"  {providerResult.ProviderType}: No orphaned chunks found");
-                    }
-                }
+                await mediator.Send(cleanupCommand, ct);
             }
             catch (OperationCanceledException)
             {

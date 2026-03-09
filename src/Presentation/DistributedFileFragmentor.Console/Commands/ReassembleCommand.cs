@@ -1,9 +1,12 @@
 using System.CommandLine;
 
-using DistributedFileFragmentor.Application.Features.Reassembly;
+using DistributedFileFragmentor.Application.Abstractions.Data;
+using DistributedFileFragmentor.Application.Features.FileOperations.Reassembly;
+using DistributedFileFragmentor.Console.Services;
 
 using Mediator;
 
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -24,35 +27,57 @@ internal static class ReassembleCommand
     /// <returns>Configured command instance.</returns>
     public static Command GetCommand(IServiceProvider services)
     {
-        var command = new Command("reassemble", "Reassembles chunks into the original file.");
+        var command = new Command("reassemble", "Reassembles one or more files from their chunks.");
 
-        var idOption = new Option<Guid>("--id", "-id")
+        var idsOption = new Option<Guid[]>("--ids", "-id")
         {
-            Description = "The unique FileId.",
-            Required = true
+            Description = "One or more file IDs to reassemble.",
+            Required = true,
+            AllowMultipleArgumentsPerToken = true
         };
-
         var outputOption = new Option<string>("--output", "-o")
         {
-            Description = "Destination path.",
+            Description = "Output file path (single ID) or output directory (multiple IDs).",
             Required = true
         };
-
-        command.Add(idOption);
+        command.Add(idsOption);
         command.Add(outputOption);
 
         command.SetAction(async (parseResult, ct) =>
         {
-            var id = parseResult.GetValue(idOption);
-            var output = parseResult.GetValue(outputOption);
+            var ids = parseResult.GetValue(idsOption)!;
+            var output = parseResult.GetValue(outputOption)!;
 
             var mediator = services.GetRequiredService<IMediator>();
             var logger = services.GetRequiredService<ILogger<Program>>();
 
+            IReadOnlyList<ReassemblyRequest> requests;
+            if (ids.Length == 1)
+            {
+                requests = [new ReassemblyRequest(ids[0], output)];
+            }
+            else
+            {
+                Directory.CreateDirectory(output);
+                await using var scope = services.CreateAsyncScope();
+                var db = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
+                var metadata = await db.FileMetadata
+                    .AsNoTracking()
+                    .Where(f => ids.Contains(f.Id))
+                    .Select(f => new { f.Id, f.OriginalFileName })
+                    .ToListAsync(ct);
+
+                requests = ids.Select(id =>
+                {
+                    var meta = metadata.FirstOrDefault(m => m.Id == id);
+                    return new ReassemblyRequest(id, Path.Combine(output, meta?.OriginalFileName ?? $"reassembled_{id}"));
+                }).ToArray();
+            }
+
             try
             {
-                await mediator.Send(new ReassembleFileCommand(id, output!), ct);
-                logger.ZLogInformation($"SUCCESS: Reassembled to {output}");
+                var progress = new ConsoleProgressReporter(ids.Length, logger);
+                await mediator.Send(new ReassembleFilesCommand(requests, progress), ct);
             }
             catch (OperationCanceledException)
             {

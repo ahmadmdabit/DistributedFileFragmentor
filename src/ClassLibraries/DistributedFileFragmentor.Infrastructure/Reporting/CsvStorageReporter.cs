@@ -26,6 +26,7 @@ public sealed class CsvStorageReporter : IStorageReporter
 {
     // Pre-computed constants
     private const char Comma = ',';
+
     private const char Quote = '"';
     private const char Newline = '\n';
     private const char CarriageReturn = '\r';
@@ -37,6 +38,7 @@ public sealed class CsvStorageReporter : IStorageReporter
 
     // Fix #5: Conservative capacity estimates to minimize StringBuilder resizing
     private const int EstimatedBytesPerProviderRow = 120;
+
     private const int EstimatedBytesPerFileRow = 200;
     private const int EstimatedManifestSize = 1024;
     private const int EstimatedSummarySize = 256;

@@ -1,9 +1,12 @@
+using System.Collections.Frozen;
+
 using DistributedFileFragmentor.Application.Abstractions.Data;
 using DistributedFileFragmentor.Application.Abstractions.Hashing;
 using DistributedFileFragmentor.Application.Abstractions.Maintenance;
 using DistributedFileFragmentor.Application.Abstractions.Reporting;
 using DistributedFileFragmentor.Application.Abstractions.Storage;
 using DistributedFileFragmentor.Application.Chunking;
+using DistributedFileFragmentor.Domain.Enums;
 using DistributedFileFragmentor.Infrastructure.Configuration;
 using DistributedFileFragmentor.Infrastructure.Data;
 using DistributedFileFragmentor.Infrastructure.Hashing;
@@ -98,6 +101,21 @@ public static class DependencyInjection
             };
             return providers.AsReadOnly();
         });
+
+        // Register FrozenDictionary for FileFragmentationService
+        // services.AddSingleton<FrozenDictionary<StorageProviderType, IStorageProvider>>(provider =>
+        // {
+        //     var resilientProvider = provider.GetRequiredService<ResilientStorageProvider>();
+        //     var databaseProvider = provider.GetRequiredService<DatabaseStorageProvider>();
+
+        //     var dictionary = new Dictionary<StorageProviderType, IStorageProvider>
+        //     {
+        //         [StorageProviderType.FileSystem] = resilientProvider,
+        //         [StorageProviderType.Database] = databaseProvider
+        //     };
+
+        //     return dictionary.ToFrozenDictionary();
+        // });
 
         // Storage Provider Factory for lazy initialization and fault isolation
         services.AddScoped<IStorageProviderFactory, StorageProviderFactory>();

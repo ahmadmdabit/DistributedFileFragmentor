@@ -1,53 +1,53 @@
 using System.Collections.Frozen;
 
 using DistributedFileFragmentor.Application.Abstractions.Data;
+using DistributedFileFragmentor.Application.Abstractions.Services;
 using DistributedFileFragmentor.Application.Abstractions.Storage;
+using DistributedFileFragmentor.Application.Features.FileOperations.Delete;
 using DistributedFileFragmentor.Domain.Enums;
 using DistributedFileFragmentor.Shared.Common;
-
-using Mediator;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 using ZLogger;
 
-namespace DistributedFileFragmentor.Application.Features.Deletion;
+namespace DistributedFileFragmentor.Application.Services;
 
-internal sealed class DeleteFileHandler : ICommandHandler<DeleteFileCommand, DeleteFileResult>
+/// <summary>
+/// Implementation of file deletion service.
+/// Contains business logic extracted from DeleteFileHandler.
+/// </summary>
+internal sealed class FileDeletionService : IFileDeletionService
 {
     private readonly IAppDbContext _dbContext;
     private readonly FrozenDictionary<StorageProviderType, IStorageProvider> _storageProviders;
-    private readonly ILogger<DeleteFileHandler> _logger;
+    private readonly ILogger<FileDeletionService> _logger;
 
-    public DeleteFileHandler(
+    public FileDeletionService(
         IAppDbContext dbContext,
-        IEnumerable<IStorageProvider> storageProviders,
-        ILogger<DeleteFileHandler> logger)
+        FrozenDictionary<StorageProviderType, IStorageProvider> storageProviders,
+        ILogger<FileDeletionService> logger)
     {
         _dbContext = dbContext;
-        // O(1) lookup for providers (best practice for readonly collections in .NET 9)
-        _storageProviders = storageProviders.ToFrozenDictionary(p => p.ProviderType);
+        _storageProviders = storageProviders;
         _logger = logger;
     }
-    public async ValueTask<DeleteFileResult> Handle(DeleteFileCommand command, CancellationToken cancellationToken)
+
+    public async ValueTask<DeleteFileResult> DeleteAsync(Guid fileId, CancellationToken cancellationToken)
     {
-        // 1. Retrieve file metadata with chunks
-        // AsNoTracking: Optimization since we only read data for deletion (no entity modification)
         var fileMetadata = await _dbContext.FileMetadata
             .AsNoTracking()
             .Include(f => f.Chunks)
-            .FirstOrDefaultAsync(f => f.Id == command.FileId, cancellationToken)
+            .FirstOrDefaultAsync(f => f.Id == fileId, cancellationToken)
             .ConfigureAwait(false);
 
         if (fileMetadata == null)
         {
-            // Idempotency: If metadata is already gone, treat as successful deletion
-            _logger.ZLogInformation($"File {command.FileId} already deleted or not found");
-            return new DeleteFileResult(true, command.FileId, 0, "File already deleted or not found");
+            _logger.ZLogInformation($"File {fileId} already deleted or not found");
+            return new DeleteFileResult(true, fileId, 0, "File already deleted or not found");
         }
 
-        // 2. Delete physical chunks from storage providers in parallel
         var chunksDeleted = 0;
         var deletionErrors = 0;
 
@@ -68,8 +68,6 @@ internal sealed class DeleteFileHandler : ICommandHandler<DeleteFileCommand, Del
                 }
                 catch (FileNotFoundException)
                 {
-                    // IDEMPOTENCY: Chunk already deleted (e.g., from previous partial run)
-                    // Treat as success to allow retry completion
                     _logger.ZLogDebug($"Chunk {chunk.Id} already deleted from storage");
                     Interlocked.Increment(ref chunksDeleted);
                 }
@@ -86,24 +84,20 @@ internal sealed class DeleteFileHandler : ICommandHandler<DeleteFileCommand, Del
             }
         }).ConfigureAwait(false);
 
-        // 3. Delete metadata only if all chunks were successfully deleted (or already missing)
         if (deletionErrors > 0)
         {
             var errorMessage = $"Failed to delete {deletionErrors} out of {fileMetadata.Chunks.Count} chunks. Metadata preserved to allow retry.";
-            _logger.ZLogError($"Partial deletion failure for file {command.FileId}: {errorMessage}");
-            return new DeleteFileResult(false, command.FileId, chunksDeleted, errorMessage);
+            _logger.ZLogError($"Partial deletion failure for file {fileId}: {errorMessage}");
+            return new DeleteFileResult(false, fileId, chunksDeleted, errorMessage);
         }
 
-        // 4. Delete metadata using standard EF Core pattern
-        // Note: We must re-attach since we used AsNoTracking()
-        // EF Core will handle cascade delete of ChunkMetadata via configured DeleteBehavior.Cascade
-        var fileToDelete = new Domain.Entities.FileMetadata { Id = command.FileId };
+        var fileToDelete = new Domain.Entities.FileMetadata { Id = fileId };
         _dbContext.FileMetadata.Attach(fileToDelete);
         _dbContext.FileMetadata.Remove(fileToDelete);
         await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
-        _logger.ZLogInformation($"Deleted file {command.FileId} with {chunksDeleted} chunks");
+        _logger.ZLogInformation($"Deleted file {fileId} with {chunksDeleted} chunks");
 
-        return new DeleteFileResult(true, command.FileId, chunksDeleted);
+        return new DeleteFileResult(true, fileId, chunksDeleted);
     }
 }

@@ -11,10 +11,10 @@ public class AppDbContextFactory : IDesignTimeDbContextFactory<AppDbContext>
     public AppDbContext CreateDbContext(string[] args)
     {
         // For Design-Time, we usually want the actual project folder
-        string projectPath = Directory.GetCurrentDirectory(); 
-        
+        string projectPath = Directory.GetCurrentDirectory();
+
         // If running from solution root, we need to point to the console project
-        if (projectPath.EndsWith("DistributedFileFragmentor")) 
+        if (projectPath.EndsWith("DistributedFileFragmentor"))
         {
             projectPath = Path.Combine(projectPath, "src", "DistributedFileFragmentor.Console");
         }

@@ -1,11 +1,14 @@
 using System.CommandLine;
+
 using DistributedFileFragmentor.Application.Abstractions.Reporting;
 using DistributedFileFragmentor.Application.Features.StorageExploration;
 using DistributedFileFragmentor.Domain.Enums;
 
 using Mediator;
+
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+
 using ZLogger;
 
 namespace DistributedFileFragmentor.Console.Commands;
@@ -203,7 +206,7 @@ internal static class StorageInsightsCommand
         try
         {
             Directory.CreateDirectory(directory);
-            
+
             // Verify directory exists and is writable
             if (!Directory.Exists(directory))
             {

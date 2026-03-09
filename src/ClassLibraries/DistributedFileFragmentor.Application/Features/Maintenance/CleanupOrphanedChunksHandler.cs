@@ -1,6 +1,5 @@
 using DistributedFileFragmentor.Application.Abstractions.Maintenance;
 using DistributedFileFragmentor.Domain.Enums;
-using DistributedFileFragmentor.Shared.Common;
 
 using Mediator;
 
@@ -45,9 +44,9 @@ public sealed class CleanupOrphanedChunksHandler : ICommandHandler<CleanupOrphan
                 var (isValid, errorMessage) = await _providerFactory.ValidateProviderAsync(pt, cancellationToken);
                 return (ProviderType: pt, IsValid: isValid, ErrorMessage: errorMessage);
             });
-        
+
         var validationResults = await Task.WhenAll(validationTasks).ConfigureAwait(false);
-        
+
         // Check if any provider failed validation
         var failedValidations = validationResults.Where(v => !v.IsValid).ToList();
         if (failedValidations.Any())
@@ -58,7 +57,7 @@ public sealed class CleanupOrphanedChunksHandler : ICommandHandler<CleanupOrphan
                 providerResults.Add(new ProviderCleanupResult(
                     failure.ProviderType, 0, 0, 0, true, $"Validation failed: {failure.ErrorMessage}"));
             }
-            
+
             // If ALL providers failed validation, return early
             if (failedValidations.Count == validationResults.Length)
             {
@@ -66,7 +65,7 @@ public sealed class CleanupOrphanedChunksHandler : ICommandHandler<CleanupOrphan
                 return new CleanupResult(0, 0, providerResults);
             }
         }
-        
+
         _logger.ZLogInformation($"Validation completed. Proceeding with cleanup...");
 
         // PHASE 2: Cleanup execution
@@ -76,7 +75,7 @@ public sealed class CleanupOrphanedChunksHandler : ICommandHandler<CleanupOrphan
             {
                 continue;
             }
-            
+
             // Skip if validation failed
             if (failedValidations.Any(f => f.ProviderType == providerType))
             {
@@ -122,6 +121,41 @@ public sealed class CleanupOrphanedChunksHandler : ICommandHandler<CleanupOrphan
         var totalDeleted = providerResults.Where(r => !r.HasError).Sum(r => r.DeletedCount);
 
         _logger.ZLogInformation($"Cleanup completed. Orphaned: {totalOrphaned}, Deleted: {totalDeleted}");
+
+        // Render results
+        if (command.DryRun)
+        {
+            _logger.ZLogInformation($"Dry run completed. Found {totalOrphaned} orphaned chunk(s).");
+            if (totalOrphaned > 0)
+            {
+                _logger.ZLogInformation($"Run without --dry-run to delete them.");
+            }
+        }
+        else
+        {
+            _logger.ZLogInformation($"Cleanup completed. Deleted {totalDeleted} orphaned chunk(s).");
+        }
+
+        // Show per-provider breakdown (all providers, including failures)
+        foreach (var providerResult in providerResults)
+        {
+            if (providerResult.HasError)
+            {
+                _logger.ZLogError($"  {providerResult.ProviderType}: ERROR - {providerResult.ErrorMessage}");
+            }
+            else if (providerResult.FailedCount > 0)
+            {
+                _logger.ZLogWarning($"  {providerResult.ProviderType}: {providerResult.DeletedCount} deleted, {providerResult.FailedCount} FAILED");
+            }
+            else if (providerResult.OrphanedCount > 0)
+            {
+                _logger.ZLogInformation($"  {providerResult.ProviderType}: {providerResult.OrphanedCount} orphaned, {providerResult.DeletedCount} deleted");
+            }
+            else
+            {
+                _logger.ZLogInformation($"  {providerResult.ProviderType}: No orphaned chunks found");
+            }
+        }
 
         return new CleanupResult(totalOrphaned, totalDeleted, providerResults);
     }

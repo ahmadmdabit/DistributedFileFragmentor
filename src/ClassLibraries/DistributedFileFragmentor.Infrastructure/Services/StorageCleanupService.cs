@@ -3,7 +3,6 @@ using System.Runtime.CompilerServices;
 using DistributedFileFragmentor.Application.Abstractions.Maintenance;
 using DistributedFileFragmentor.Infrastructure.Configuration;
 using DistributedFileFragmentor.Infrastructure.Data;
-using DistributedFileFragmentor.Shared.Common;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -43,13 +42,13 @@ internal class StorageCleanupService : ICleanupService
 
     // Batch size for filesystem verification to balance DB round-trips vs memory usage
     private const int BatchSize = 1000;
-    
+
     // Parallelism for file deletion within a batch (tune based on disk type: 4 for SSD, 2 for HDD)
     private const int DeletionParallelism = 4;
 
     // Progress reporting configuration
-    private DateTime lastProgressReport = DateTime.UtcNow;
     private const int ProgressReportInterval = 1000; // Report every 1000 files
+
     private static readonly TimeSpan ProgressTimeInterval = TimeSpan.FromSeconds(10); // Or every 10 seconds
 
     public StorageCleanupService(
@@ -112,12 +111,12 @@ internal class StorageCleanupService : ICleanupService
     /// FIX C5: Throw exception on path failure instead of silently returning 0 (distinguishes "no orphans" from "operation failed").
     /// </summary>
     private async ValueTask<(int Deleted, int Failed)> ProcessFileSystemBatchAsync(
-        bool dryRun, 
-        IProgress<int>? progress, 
+        bool dryRun,
+        IProgress<int>? progress,
         CancellationToken cancellationToken)
     {
         var configPath = _fileSystemOptions.Value.BasePath;
-        
+
         // Apply same resolution logic as FileSystemStorageProvider
         // Resolve relative paths to absolute paths using AppContext.BaseDirectory
         var basePath = string.IsNullOrWhiteSpace(configPath)
@@ -125,7 +124,7 @@ internal class StorageCleanupService : ICleanupService
             : Path.IsPathRooted(configPath)
                 ? configPath
                 : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, configPath));
-        
+
         if (!Directory.Exists(basePath))
         {
             throw new DirectoryNotFoundException($"FileSystem base path not found or inaccessible: {basePath}");
@@ -134,7 +133,7 @@ internal class StorageCleanupService : ICleanupService
         var totalProcessed = 0;
         var totalFailed = 0;
         var batch = new List<(string Path, Guid Id)>(BatchSize);
-        lastProgressReport = DateTime.UtcNow;
+        var lastProgressReport = DateTime.UtcNow;
 
         // Use a separate DbContext for the batch verification loop
         await using var context = await _dbContextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
@@ -155,9 +154,9 @@ internal class StorageCleanupService : ICleanupService
                     totalProcessed += processed;
                     totalFailed += failed;
                     batch.Clear();
-                    
+
                     // Report progress
-                    ReportProgress(progress, totalProcessed);
+                    ReportProgress(progress, totalProcessed, ref lastProgressReport);
                 }
             }
         }
@@ -168,9 +167,9 @@ internal class StorageCleanupService : ICleanupService
             var (processed, failed) = await ProcessBatchAsync(context, batch, dryRun, cancellationToken).ConfigureAwait(false);
             totalProcessed += processed;
             totalFailed += failed;
-            
+
             // Final progress report
-            ReportProgress(progress, totalProcessed, force: true);
+            ReportProgress(progress, totalProcessed, ref lastProgressReport, force: true);
         }
 
         return (totalProcessed, totalFailed);
@@ -230,12 +229,12 @@ internal class StorageCleanupService : ICleanupService
             catch (Exception ex)
             {
                 Interlocked.Increment(ref failed);
-                
+
                 // Safely get file info (file may be deleted/inaccessible)
                 var fileInfo = TryGetFileInfo(item.Path);
                 var sizeInfo = fileInfo != null ? $"{fileInfo.Length} bytes" : "unknown size";
-                
-                _logger.ZLogError(ex, 
+
+                _logger.ZLogError(ex,
                     $"Failed to delete chunk file | ID: {item.Id} | Path: {item.Path} | Size: {sizeInfo} | Error: {ex.GetType().Name}");
             }
 
@@ -255,15 +254,15 @@ internal class StorageCleanupService : ICleanupService
     /// Reports every 1000 files OR every 10 seconds, whichever comes first.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void ReportProgress(IProgress<int>? progress, int totalProcessed, bool force = false)
+    private void ReportProgress(IProgress<int>? progress, int totalProcessed, ref DateTime lastProgressReport, bool force = false)
     {
         if (progress == null) return;
-        
+
         var now = DateTime.UtcNow;
-        var shouldReport = force || 
-                          totalProcessed % ProgressReportInterval == 0 || 
+        var shouldReport = force ||
+                          totalProcessed % ProgressReportInterval == 0 ||
                           (now - lastProgressReport) >= ProgressTimeInterval;
-        
+
         if (shouldReport)
         {
             progress.Report(totalProcessed); // Progress logging now delegated to SimpleProgressReporter.Report()

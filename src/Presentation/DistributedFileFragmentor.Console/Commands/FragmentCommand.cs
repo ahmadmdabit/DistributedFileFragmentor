@@ -1,6 +1,7 @@
 using System.CommandLine;
 
-using DistributedFileFragmentor.Application.Features.Fragmentation;
+using DistributedFileFragmentor.Application.Features.FileOperations.Fragmentation;
+using DistributedFileFragmentor.Console.Services;
 
 using Mediator;
 
@@ -26,29 +27,25 @@ internal static class FragmentCommand
     {
         var command = new Command("fragment", "Fragments a large file into smaller chunks.");
 
-        // Constructor: (name, params aliases)
-        var fileOption = new Option<FileInfo>("--file", "-f")
+        var filesOption = new Option<string[]>("--files", "-f")
         {
-            Description = "The path to the file to be fragmented.",
-            Required = true // In 2.0.3 it is 'Required'
+            Description = "One or more file paths to fragment.",
+            Required = true,
+            AllowMultipleArgumentsPerToken = true
         };
 
-        command.Add(fileOption); // Use .Add()
+        command.Add(filesOption);
 
-        // In 2.0.3, use SetAction and extract values from parseResult
         command.SetAction(async (parseResult, ct) =>
         {
-            var file = parseResult.GetValue(fileOption);
+            var files = parseResult.GetValue(filesOption)!;
             var mediator = services.GetRequiredService<IMediator>();
             var logger = services.GetRequiredService<ILogger<Program>>();
 
-            if (file == null) return;
-
             try
             {
-                logger.ZLogInformation($"Initiating fragmentation for: {file.FullName}");
-                var fileId = await mediator.Send(new FragmentFileCommand(file.FullName), ct);
-                logger.ZLogInformation($"SUCCESS: File ID: {fileId}");
+                var progress = new ConsoleProgressReporter(files.Length, logger);
+                await mediator.Send(new FragmentFilesCommand(files, progress), ct);
             }
             catch (OperationCanceledException)
             {

@@ -106,36 +106,34 @@ dotnet build --configuration Release
 
 ## Usage
 
-### Fragment Single File
+### Fragment Files (Single or Batch)
 ```cmd
-dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- fragment --file "C:\path\to\file.zip"
+# Single file
+dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- fragment --files "C:\path\to\file.zip"
+
+# Multiple files with glob patterns
+dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- fragment --files "C:\data\*.zip" "C:\docs\*.pdf"
 ```
 
-### Batch Fragment (with glob patterns)
+### Reassemble Files (Single or Batch)
 ```cmd
-dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- batch-fragment --files "C:\data\*.zip" "C:\docs\*.pdf"
+# Single file
+dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- reassemble --ids "a1b2c3d4-e5f6-7890-abcd-ef1234567890" --output "C:\restored\file.zip"
+
+# Multiple files to directory
+dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- reassemble --ids "guid1" "guid2" --output "C:\restored"
 ```
 
-### Reassemble File
+### Delete Files (Single, Batch, or All)
 ```cmd
-dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- reassemble --id "a1b2c3d4-e5f6-7890-abcd-ef1234567890" --output "C:\restored\file.zip"
-```
+# Single file
+dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- delete --ids "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
 
-### Batch Reassemble
-```cmd
-dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- batch-reassemble --ids "guid1" "guid2" --output-dir "C:\restored"
-```
+# Multiple files
+dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- delete --ids "guid1" "guid2"
 
-### Delete File
-```cmd
-dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- delete --id "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
-```
-
-### Batch Delete
-```cmd
-dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- batch-delete --ids "guid1" "guid2"
-# Or delete all:
-dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- batch-delete --all
+# Delete all files (requires confirmation)
+dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- delete --all
 ```
 
 ### Storage Insights
@@ -165,16 +163,16 @@ dotnet run --project src/Presentation/DistributedFileFragmentor.Console -- clean
 ## Key Implementation Details
 
 ### DbContext Concurrency Fix
-Batch operations use `IServiceScopeFactory` to create isolated scopes per parallel operation, preventing DbContext sharing violations.
+All file operations (single and batch) use `IServiceScopeFactory` to create an isolated child scope per file, resolving a fresh `IAppDbContext` instance per task. This prevents DbContext sharing violations across parallel operations. Orchestration is centralized in `BatchOrchestrator`.
 
 ### Race Condition Handling
-`FragmentFileHandler` catches `DbUpdateException` on unique hash constraint violations, queries existing file, and returns cached FileId.
+`FileFragmentationService` catches `DbUpdateException` on unique hash constraint violations (`IX_FileMetadata_Hash`), queries the existing record, and returns the cached FileId — enabling transparent deduplication.
 
 ### EF Core Query Translation
 `GetStorageStateHandler` splits queries: server-side data load + client-side GroupBy to avoid translation errors.
 
 ### Stream Seekability
-`ReassembleFileHandler` buffers downloaded chunks to `MemoryStream` for hash verification (requires seekable streams).
+`FileReassemblyService` buffers downloaded chunks to `MemoryStream` for hash verification (requires seekable streams).
 
 ### Adaptive Chunking
 - < 100MB: Single chunk
@@ -224,6 +222,16 @@ src/
 ├── ClassLibraries/
 │   ├── Domain/                    # Entities, value objects, enums
 │   ├── Application/               # CQRS, abstractions, features
+│   │   ├── Abstractions/Services/ # IFileFragmentationService, IFileDeletionService, IFileReassemblyService
+│   │   ├── Services/              # FileFragmentationService, FileDeletionService, FileReassemblyService
+│   │   ├── Features/FileOperations/
+│   │   │   ├── BatchOrchestrator.cs        # Shared parallel execution infrastructure
+│   │   │   ├── FileOperationExtensions.cs  # Single-file ergonomic wrappers
+│   │   │   ├── Deletion/          # DeleteFilesCommand, DeleteFilesHandler, DeleteFilesResult, DeleteFileResult
+│   │   │   ├── Fragmentation/     # FragmentFilesCommand, FragmentFilesHandler, FragmentFilesResult
+│   │   │   └── Reassembly/        # ReassembleFilesCommand, ReassembleFilesHandler, ReassembleFilesResult
+│   │   ├── Features/Maintenance/
+│   │   └── Features/StorageExploration/
 │   ├── Infrastructure/            # EF Core, storage, resilience
 │   └── Shared.Common/             # Utilities (ReadOnlyMemoryStream)
 └── Presentation/

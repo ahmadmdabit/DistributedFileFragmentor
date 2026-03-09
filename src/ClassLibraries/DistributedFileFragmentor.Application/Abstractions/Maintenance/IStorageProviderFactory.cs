@@ -19,7 +19,7 @@ public interface IStorageProviderFactory
     /// <param name="providerType">The type of storage provider to create.</param>
     /// <returns>Storage provider instance, or null if initialization failed.</returns>
     IStorageProvider? TryCreateProvider(StorageProviderType providerType);
-    
+
     /// <summary>
     /// Validates that a storage provider can be initialized without actually creating it.
     /// Performs pre-flight checks: directory existence, database connectivity, permissions.
@@ -28,6 +28,6 @@ public interface IStorageProviderFactory
     /// <param name="cancellationToken">Cancellation token for async validation operations.</param>
     /// <returns>Validation result with success flag and error message if failed.</returns>
     ValueTask<(bool IsValid, string? ErrorMessage)> ValidateProviderAsync(
-        StorageProviderType providerType, 
+        StorageProviderType providerType,
         CancellationToken cancellationToken);
 }

@@ -61,7 +61,7 @@ internal sealed class StorageProviderFactory : IStorageProviderFactory
     }
 
     public async ValueTask<(bool IsValid, string? ErrorMessage)> ValidateProviderAsync(
-        StorageProviderType providerType, 
+        StorageProviderType providerType,
         CancellationToken cancellationToken)
     {
         try
@@ -84,20 +84,20 @@ internal sealed class StorageProviderFactory : IStorageProviderFactory
         CancellationToken cancellationToken)
     {
         var configPath = _fileSystemOptions.Value.BasePath;
-        
+
         // Apply same resolution logic as FileSystemStorageProvider
         var basePath = string.IsNullOrWhiteSpace(configPath)
             ? Path.Combine(AppContext.BaseDirectory, "FileStorageChunks")
             : Path.IsPathRooted(configPath)
                 ? configPath
                 : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, configPath));
-        
+
         // Check 1: Directory exists
         if (!Directory.Exists(basePath))
         {
             return (false, $"FileSystem base path not found: {basePath}");
         }
-        
+
         // Check 2: Directory is readable
         try
         {
@@ -107,7 +107,7 @@ internal sealed class StorageProviderFactory : IStorageProviderFactory
         {
             return (false, $"FileSystem base path not readable: {basePath} - {ex.Message}");
         }
-        
+
         // Check 3: Directory is writable (create temp file)
         var testFile = Path.Combine(basePath, $".cleanup-test-{Guid.NewGuid():N}.tmp");
         try
@@ -119,7 +119,7 @@ internal sealed class StorageProviderFactory : IStorageProviderFactory
         {
             return (false, $"FileSystem base path not writable: {basePath} - {ex.Message}");
         }
-        
+
         return (true, null);
     }
 
@@ -129,19 +129,19 @@ internal sealed class StorageProviderFactory : IStorageProviderFactory
         try
         {
             await using var context = await _dbContextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
-            
+
             // Check 1: Database connection
             if (!await context.Database.CanConnectAsync(cancellationToken).ConfigureAwait(false))
             {
                 return (false, "Database connection failed");
             }
-            
+
             // Check 2: ChunkMetadata table exists (simple query)
             await context.ChunkMetadata
                 .AsNoTracking()
                 .AnyAsync(cancellationToken)
                 .ConfigureAwait(false);
-            
+
             return (true, null);
         }
         catch (Exception ex)

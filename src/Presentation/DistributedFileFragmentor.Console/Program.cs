@@ -1,5 +1,4 @@
 using System.CommandLine;
-using System.CommandLine.Parsing;
 
 using DistributedFileFragmentor.Application;
 using DistributedFileFragmentor.Application.Behaviors;
@@ -39,7 +38,7 @@ builder.Logging.AddZLoggerConsole(options =>
     options.UsePlainTextFormatter(formatter =>
     {
         formatter.SetPrefixFormatter($"{0:utc-longdate} [{1:short}] ", (in MessageTemplate template, in LogInfo info) => template.Format(info.Timestamp, info.LogLevel));
-        formatter.SetSuffixFormatter($" ({0})", (in MessageTemplate template, in LogInfo info) => template.Format(info.Category));
+        //formatter.SetSuffixFormatter($" ({0})", (in MessageTemplate template, in LogInfo info) => template.Format(info.Category));
         formatter.SetExceptionFormatter((writer, ex) => Utf8StringInterpolation.Utf8String.Format(writer, $"\n{ex}"));
     });
 });
@@ -59,7 +58,7 @@ builder.Logging.AddZLoggerRollingFile(
         });
     });
 
-builder.Services.AddApplicationServices(); 
+builder.Services.AddApplicationServices();
 builder.Services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<,>));
 
 builder.Services.AddInfrastructureServices(builder.Configuration);
@@ -80,14 +79,12 @@ var rootCommand = new RootCommand("Distributed File Fragmentor Utility");
 // In beta4, use .Add() instead of .AddCommand()
 rootCommand.Add(FragmentCommand.GetCommand(host.Services));
 rootCommand.Add(ReassembleCommand.GetCommand(host.Services));
-rootCommand.Add(BatchFragmentCommand.GetCommand(host.Services));
-rootCommand.Add(BatchReassembleCommand.GetCommand(host.Services));
 rootCommand.Add(DeleteCommand.GetCommand(host.Services));
-rootCommand.Add(BatchDeleteCommand.GetCommand(host.Services));
 rootCommand.Add(StorageInsightsCommand.GetCommand(host.Services));
 rootCommand.Add(CleanupCommand.GetCommand(host.Services));
 
 // .InvokeAsync is an extension method in the System.CommandLine namespace
 return await rootCommand.Parse(args).InvokeAsync();
 
-public partial class Program { }
+public partial class Program
+{ }

@@ -84,7 +84,7 @@ public class DatabaseStorageProvider : IStorageProvider
 
             if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                // Get the stream from the reader. 
+                // Get the stream from the reader.
                 // We wrap it to ensure the reader (and thus connection) is disposed when the stream is disposed.
                 var sqlStream = reader.GetStream(0);
                 return new SqlChunkStream(sqlStream, reader, connection);
@@ -127,13 +127,19 @@ public class DatabaseStorageProvider : IStorageProvider
         public override long Position { get => _innerStream.Position; set => _innerStream.Position = value; }
 
         public override void Flush() => _innerStream.Flush();
+
         public override int Read(byte[] buffer, int offset, int count) => _innerStream.Read(buffer, offset, count);
+
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
             => _innerStream.ReadAsync(buffer, offset, count, cancellationToken);
+
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
             => _innerStream.ReadAsync(buffer, cancellationToken);
+
         public override long Seek(long offset, SeekOrigin origin) => _innerStream.Seek(offset, origin);
+
         public override void SetLength(long value) => _innerStream.SetLength(value);
+
         public override void Write(byte[] buffer, int offset, int count) => _innerStream.Write(buffer, offset, count);
 
         protected override void Dispose(bool disposing)

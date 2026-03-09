@@ -1,70 +1,74 @@
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using System.Threading.Channels;
 
 using DistributedFileFragmentor.Application.Abstractions.Data;
 using DistributedFileFragmentor.Application.Abstractions.Hashing;
+using DistributedFileFragmentor.Application.Abstractions.Services;
 using DistributedFileFragmentor.Application.Abstractions.Storage;
 using DistributedFileFragmentor.Application.Chunking;
 using DistributedFileFragmentor.Domain.Entities;
 using DistributedFileFragmentor.Domain.Enums;
-using DistributedFileFragmentor.Domain.ValueObjects;
 using DistributedFileFragmentor.Shared.Common;
 using DistributedFileFragmentor.Shared.Common.IO;
 
-using Mediator;
-
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 using ZLogger;
 
-namespace DistributedFileFragmentor.Application.Features.Fragmentation;
+namespace DistributedFileFragmentor.Application.Services;
 
-public sealed class FragmentFileHandler : ICommandHandler<FragmentFileCommand, Guid>
+/// <summary>
+/// Implementation of file fragmentation service.
+/// Contains business logic extracted from FragmentFileHandler.
+/// </summary>
+internal sealed class FileFragmentationService : IFileFragmentationService
 {
     private readonly IAppDbContext _dbContext;
     private readonly IStreamHasher _streamHasher;
     private readonly IChunkingCalculator _chunkingCalculator;
     private readonly IDistributionStrategy _distributionStrategy;
-    private readonly IReadOnlyList<IStorageProvider> _storageProviders;
-    private readonly ILogger<FragmentFileHandler> _logger;
+    private readonly FrozenDictionary<StorageProviderType, IStorageProvider> _storageProviders;
+    private readonly IReadOnlyList<IStorageProvider> _storageProviderValues;
+    private readonly ILogger<FileFragmentationService> _logger;
 
-    public const int BufferSize = 4096;
+    private const int BufferSize = 4096;
 
-    public FragmentFileHandler(
+    public FileFragmentationService(
         IAppDbContext dbContext,
         IStreamHasher streamHasher,
         IChunkingCalculator chunkingCalculator,
         IDistributionStrategy distributionStrategy,
-        IReadOnlyList<IStorageProvider> storageProviders,
-        ILogger<FragmentFileHandler> logger)
+        FrozenDictionary<StorageProviderType, IStorageProvider> storageProviders,
+        ILogger<FileFragmentationService> logger)
     {
         _dbContext = dbContext;
         _streamHasher = streamHasher;
         _chunkingCalculator = chunkingCalculator;
         _distributionStrategy = distributionStrategy;
         _storageProviders = storageProviders;
+        _storageProviderValues = [.. storageProviders.Values];
         _logger = logger;
     }
 
-    public async ValueTask<Guid> Handle(FragmentFileCommand command, CancellationToken cancellationToken)
+    public async ValueTask<Guid> FragmentAsync(string filePath, CancellationToken cancellationToken)
     {
-        var fileInfo = new FileInfo(command.FilePath);
+        var fileInfo = new FileInfo(filePath);
         if (!fileInfo.Exists)
         {
-            throw new FileNotFoundException("The specified file was not found.", command.FilePath);
+            throw new FileNotFoundException("The specified file was not found.", filePath);
         }
 
-        if (_storageProviders.Count == 0)
+        if (_storageProviderValues.Count == 0)
         {
             throw new InvalidOperationException("No storage providers are configured.");
         }
 
         const FileOptions options = FileOptions.Asynchronous | FileOptions.SequentialScan;
 
-        await using var fileStream = new FileStream(command.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, options);
+        await using var fileStream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, options);
 
         var fileHash = await _streamHasher.ComputeSha256Async(fileStream, cancellationToken).ConfigureAwait(false);
 
@@ -75,10 +79,18 @@ public sealed class FragmentFileHandler : ICommandHandler<FragmentFileCommand, G
         if (existingSession is not null)
         {
             var existingFile = await _dbContext.FileMetadata
-                .FirstAsync(f => f.Hash == fileHash, cancellationToken)
+                .FirstOrDefaultAsync(f => f.Hash == fileHash, cancellationToken)
                 .ConfigureAwait(false);
-            _logger.ZLogInformation($"File '{fileInfo.Name}' with hash {fileHash.Value} has already been fragmented. Returning existing FileId: {existingFile.Id}");
-            return existingFile.Id;
+            
+            if (existingFile is not null)
+            {
+                _logger.ZLogInformation($"File '{fileInfo.Name}' with hash {fileHash.Value} has already been fragmented. Returning existing FileId: {existingFile.Id}");
+                return existingFile.Id;
+            }
+            
+            _logger.ZLogWarning($"Found orphaned upload session for hash {fileHash.Value} without FileMetadata. Deleting orphaned session.");
+            _dbContext.UploadSessions.Remove(existingSession);
+            await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         }
 
         var concurrentChunks = new ConcurrentQueue<ChunkMetadata>();
@@ -117,35 +129,27 @@ public sealed class FragmentFileHandler : ICommandHandler<FragmentFileCommand, G
             var consumerTask = ConsumeChunksAsync(fileMetadata.Id, concurrentChunks, channel.Reader, cancellationToken);
 
             await Task.WhenAll(producerTask, consumerTask).ConfigureAwait(false);
-        
-            // Finalize session status before initial save
+
             session.Status = ProcessStatus.Completed;
             session.LastUpdatedAtUtc = DateTime.UtcNow;
 
-            // Optimized: Save the parent entities first (Session and FileMetadata)
-            // This ensures the records exist before we start batch-inserting related chunks
             try
             {
                 await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (DbUpdateException ex) when (ex.InnerException?.Message?.Contains("IX_FileMetadata_Hash") == true)
             {
-                // Race condition: Another parallel operation inserted the same file hash
-                // Query for the existing file and return its ID
                 var existingFile = await _dbContext.FileMetadata
                     .FirstAsync(f => f.Hash == fileHash, cancellationToken)
                     .ConfigureAwait(false);
-                
+
                 _logger.ZLogInformation($"File '{fileInfo.Name}' with hash {fileHash.Value} was concurrently fragmented. Returning existing FileId: {existingFile.Id}");
-                
-                // Cleanup uploaded chunks since we're using the existing file
+
                 await CleanupChunksAsync(concurrentChunks, CancellationToken.None).ConfigureAwait(false);
-                
+
                 return existingFile.Id;
             }
 
-            // Optimized: Bulk collection assignment replaced with explicit batching
-            // This prevents the EF Core Change Tracker from bloating for files with 10,000+ chunks
             const int batchSize = 1000;
             var batch = new List<ChunkMetadata>(batchSize);
 
@@ -161,7 +165,6 @@ public sealed class FragmentFileHandler : ICommandHandler<FragmentFileCommand, G
                 }
             }
 
-            // Final partial batch
             if (batch.Count > 0)
             {
                 _dbContext.ChunkMetadata.AddRange(batch);
@@ -174,14 +177,20 @@ public sealed class FragmentFileHandler : ICommandHandler<FragmentFileCommand, G
         }
         catch (Exception ex)
         {
-            _logger.ZLogError(ex, $"Failed to fragment file {command.FilePath}. Rolling back session {session.Id}");
+            _logger.ZLogError(ex, $"Failed to fragment file {filePath}. Rolling back session {session.Id}");
 
-            // Mark session as failed
             session.Status = ProcessStatus.Failed;
             session.LastUpdatedAtUtc = DateTime.UtcNow;
-            await _dbContext.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
 
-            // Cleanup uploaded chunks (best-effort)
+            try
+            {
+                await _dbContext.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception sessionEx)
+            {
+                _logger.ZLogError(sessionEx, $"Failed to mark session {session.Id} as Failed. Original error preserved.");
+            }
+
             await CleanupChunksAsync(concurrentChunks, CancellationToken.None).ConfigureAwait(false);
 
             throw;
@@ -204,8 +213,6 @@ public sealed class FragmentFileHandler : ICommandHandler<FragmentFileCommand, G
                 {
                     var memory = bufferOwner.Memory[..chunkSize];
 
-                    // Senior Note: ReadAsync may return fewer bytes than requested.
-                    // We must loop until the chunk is full or the stream ends.
                     while (totalBytesRead < chunkSize)
                     {
                         var bytesRead = await fileStream.ReadAsync(memory[totalBytesRead..], cancellationToken).ConfigureAwait(false);
@@ -223,11 +230,10 @@ public sealed class FragmentFileHandler : ICommandHandler<FragmentFileCommand, G
                 }
                 catch
                 {
-                    bufferOwner.Dispose(); // ← Cleanup on exception
+                    bufferOwner.Dispose();
                     throw;
                 }
 
-                // If we read less than a full chunk, it means we hit EOF.
                 if (totalBytesRead < chunkSize) break;
             }
         }
@@ -252,14 +258,12 @@ public sealed class FragmentFileHandler : ICommandHandler<FragmentFileCommand, G
                     {
                         var chunkMemory = bufferOwner.Memory[..length];
 
-                        // Use the new ReadOnlyMemoryStream to avoid ToArray() allocation
                         await using var chunkStream = new ReadOnlyMemoryStream(chunkMemory);
 
-                        var provider = _distributionStrategy.SelectProvider(index, _storageProviders);
+                        var provider = _distributionStrategy.SelectProvider(index, _storageProviderValues);
                         var chunkId = Guid.NewGuid();
                         var storageReference = await provider.UploadChunkAsync(chunkId, chunkStream, cancellationToken).ConfigureAwait(false);
 
-                        // Defensive: ensure position is reset regardless of provider behavior
                         if (chunkStream.CanSeek)
                         {
                             chunkStream.Position = 0;
@@ -282,7 +286,6 @@ public sealed class FragmentFileHandler : ICommandHandler<FragmentFileCommand, G
                             StorageReference = storageReference
                         };
 
-                        // Add to the thread-safe collection instead of the DbContext's collection.
                         concurrentChunks.Enqueue(chunkMetadata);
                     }
                 }
@@ -297,7 +300,7 @@ public sealed class FragmentFileHandler : ICommandHandler<FragmentFileCommand, G
         {
             try
             {
-                var provider = _storageProviders.First(p => p.ProviderType == chunk.StorageProviderType);
+                var provider = _storageProviders[chunk.StorageProviderType];
                 await provider.DeleteChunkAsync(chunk.StorageReference, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex)

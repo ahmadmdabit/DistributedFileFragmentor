@@ -43,9 +43,12 @@ public class FileSystemStorageProvider : IStorageProvider
             : configPath;
 
         // Rooting logic
-        _basePath = Path.IsPathRooted(path)
+        var resolvedPath = Path.IsPathRooted(path)
             ? path
             : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, path));
+
+        // Ensure _basePath always ends with separator for containment checks
+        _basePath = resolvedPath.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
 
         // Side effect: Ensure directory exists
         if (!Directory.Exists(_basePath))
@@ -54,6 +57,19 @@ public class FileSystemStorageProvider : IStorageProvider
         }
 
         _logger = logger;
+    }
+
+    /// <summary>
+    /// Validates that a storage reference resolves within the configured base path.
+    /// Prevents path traversal attacks via tampered database values.
+    /// </summary>
+    private string GetSafeFilePath(string storedReference)
+    {
+        var resolved = Path.GetFullPath(storedReference);
+        if (!resolved.StartsWith(_basePath, StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccessException(
+                "Storage reference resolves outside the configured base path. Potential path traversal attempt.");
+        return resolved;
     }
 
     /// <summary>
@@ -85,16 +101,14 @@ public class FileSystemStorageProvider : IStorageProvider
     /// </summary>
     public ValueTask<Stream> DownloadChunkAsync(StorageReference storageReference, CancellationToken cancellationToken = default)
     {
-        // Optimization: Avoid File.Exists check.
-        // Let the FileStream constructor throw FileNotFoundException if it doesn't exist.
-        // This reduces the number of system calls to the disk.
         try
         {
-            // Optimization: Use SequentialScan to hint the OS to prefetch data
+            var safePath = GetSafeFilePath(storageReference.Value);
+
             const FileOptions options = FileOptions.Asynchronous | FileOptions.SequentialScan;
 
             var stream = new FileStream(
-                storageReference.Value,
+                safePath,
                 FileMode.Open,
                 FileAccess.Read,
                 FileShare.Read,
@@ -116,9 +130,10 @@ public class FileSystemStorageProvider : IStorageProvider
     {
         try
         {
-            if (File.Exists(storageReference.Value))
+            var safePath = GetSafeFilePath(storageReference.Value);
+            if (File.Exists(safePath))
             {
-                File.Delete(storageReference.Value);
+                File.Delete(safePath);
             }
             return ValueTask.CompletedTask;
         }
