@@ -1,7 +1,11 @@
 using DistributedFileFragmentor.Console.Services;
+
 using FluentAssertions;
+
 using Microsoft.Extensions.Logging;
+
 using NSubstitute;
+
 using NUnit.Framework;
 
 namespace DistributedFileFragmentor.Console.Tests.Services;

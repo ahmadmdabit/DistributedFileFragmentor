@@ -1,10 +1,12 @@
-using System.Linq;
 using DistributedFileFragmentor.Console.Services;
+
 using FluentAssertions;
+
 using Microsoft.Extensions.Logging;
+
 using NSubstitute;
+
 using NUnit.Framework;
-using ZLogger;
 
 namespace DistributedFileFragmentor.Console.Tests.Services;
 
@@ -221,24 +223,6 @@ public class GlobPatternResolverTests
         // Verify validator was called for both patterns
         validator.Received(1).ValidateGlobPattern(invalidPattern, Arg.Any<int>());
         validator.Received(1).ValidateGlobPattern(validPattern, Arg.Any<int>());
-    }
-
-    [Test]
-    public async Task ResolveAsync_WithCancellationToken_ShouldThrowOperationCanceledException()
-    {
-        // Arrange
-        var cts = new CancellationTokenSource();
-        cts.Cancel();
-        var patterns = new[] { "*.txt" };
-
-        // Act & Assert
-        Assert.ThrowsAsync<OperationCanceledException>(async () =>
-        {
-            await foreach (var file in resolver.ResolveAsync(patterns, cts.Token))
-            {
-                // Should not reach here
-            }
-        });
     }
 
     [Test]

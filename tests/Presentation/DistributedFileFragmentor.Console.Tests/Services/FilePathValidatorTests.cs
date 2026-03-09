@@ -1,5 +1,7 @@
 using DistributedFileFragmentor.Console.Services;
+
 using FluentAssertions;
+
 using NUnit.Framework;
 
 namespace DistributedFileFragmentor.Console.Tests.Services;
